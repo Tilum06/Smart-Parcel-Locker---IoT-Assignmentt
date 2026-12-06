@@ -14,7 +14,7 @@ def test_initialize_and_foreign_keys(tmp_path):
     db.initialize()
     with db.read() as conn:
         assert conn.execute('PRAGMA foreign_keys').fetchone()[0] == 1
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 1
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 2
         assert [tuple(row) for row in conn.execute('SELECT id,size,online FROM lockers ORDER BY id')] == [('L01', 'S', 0), ('L02', 'M', 0)]
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute("INSERT INTO residents(room_id,phone) VALUES (999,'0000000003')")
