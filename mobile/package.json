@@ -44,7 +44,8 @@
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
     "test:demo": "node --test scripts/test-demo.mjs",
-    "test:totp": "node --test scripts/test-totp.mjs"
+    "test:totp": "node --test scripts/test-totp.mjs",
+    "test:auth": "node --test scripts/test-auth.mjs"
   },
   "private": true
 }

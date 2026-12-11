@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon, type IconName } from '@/components/resident/icon';
 import { palette as c } from '@/constants/resident-theme';
 import { useDemo } from '@/state/demo-context';
+import { useSession } from '@/state/session-context';
 
 function icon(name: IconName) {
   return function TabIcon({ focused }: { focused: boolean }) { return <Icon name={name} color={focused ? c.primary : c.muted} size={24} />; };
@@ -11,7 +12,8 @@ function icon(name: IconName) {
 
 export default function ResidentTabs() {
   const { notifications } = useDemo();
-  const unread = notifications.filter((item) => !item.read).length;
+  const { mode } = useSession();
+  const unread = mode === 'demo' ? notifications.filter((item) => !item.read).length : 0;
   const insets = useSafeAreaInsets();
 
   return <Tabs screenOptions={{ headerShown: false, tabBarActiveTintColor: c.primary, tabBarInactiveTintColor: c.muted, tabBarLabelStyle: { fontSize: 10, fontWeight: '600' }, tabBarStyle: { backgroundColor: c.surface, borderTopColor: c.border, height: 68 + insets.bottom, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 8) }, tabBarHideOnKeyboard: true }}>

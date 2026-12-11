@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type Tex
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { palette as c, space } from '@/constants/resident-theme';
+import { useSession } from '@/state/session-context';
 
 import { Icon, type IconName } from './icon';
 
@@ -34,6 +35,7 @@ export function DemoBanner({ compact = false }: { compact?: boolean }) {
 }
 
 export function Screen({ children, title, subtitle, back = false, action }: PropsWithChildren<{ title: string; subtitle?: string; back?: boolean; action?: React.ReactNode }>) {
+  const { mode } = useSession();
   return <SafeAreaView edges={['top', 'left', 'right']} style={styles.safe}>
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
@@ -44,7 +46,7 @@ export function Screen({ children, title, subtitle, back = false, action }: Prop
         </View>
         {action}
       </Row>
-      <DemoBanner compact />
+      {mode === 'demo' ? <DemoBanner compact /> : <View style={[styles.demo, { backgroundColor: c.primarySoft }]}><Label style={{ color: c.primary, fontSize: 11, fontWeight: '800' }}>LIVE MODE · TÀI KHOẢN BACKEND</Label><Label tone="muted" style={{ fontSize: 12 }}>Phase 4A · Chưa hỗ trợ mở tủ</Label></View>}
       {children}
     </ScrollView>
   </SafeAreaView>;
