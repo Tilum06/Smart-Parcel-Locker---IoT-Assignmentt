@@ -21,6 +21,9 @@ function ResidentNavigator() {
         <Stack.Screen name="parcel/[id]" />
         <Stack.Screen name="pickup/[id]" />
       </Stack.Protected>
+      <Stack.Protected guard={signedIn && mode === 'live'}>
+        <Stack.Screen name="totp" />
+      </Stack.Protected>
     </Stack>
   </ThemeProvider>;
 }

@@ -11,7 +11,8 @@ export function backendOrigin(value: string | undefined): string {
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  readonly code: string;
+  constructor(status: number, message: string, code = '') { super(message); this.status = status; this.code = code; }
 }
 
 export type Resident = { id: number; username: string; room_code: string; phone: string };
@@ -19,6 +20,9 @@ export type Room = { id: number; room_code: string };
 export type TotpStatus = {
   state: 'NOT_ENROLLED' | 'PENDING' | 'ACTIVE' | 'REVOKED' | 'EXPIRED';
   algorithm: 'SHA1'; digits: 6; period_seconds: 30;
+  window_steps: 0;
+  credential_id: string | null; pending_expires_at: number | null;
+  activated_at: number | null; revoked_at: number | null; server_time: number;
 };
 export type LiveProfile = { resident: Resident; room: Room; totp: TotpStatus };
 export type Session = { origin: string; token: string; expiresAt: number };
@@ -32,11 +36,43 @@ function record(value: unknown): Record<string, unknown> {
 }
 function invalid(): never { throw new Error('Phản hồi backend không hợp lệ.'); }
 
+export const isCredentialId = (value: unknown): value is string => typeof value === 'string'
+  && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+const timestamp = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+function parseStatus(value: unknown): TotpStatus {
+  const data = record(value);
+  if (!['NOT_ENROLLED', 'PENDING', 'ACTIVE', 'REVOKED', 'EXPIRED'].includes(String(data.state))
+    || data.algorithm !== 'SHA1' || data.digits !== 6 || data.period_seconds !== 30 || data.window_steps !== 0
+    || !timestamp(data.server_time) || (data.state === 'NOT_ENROLLED' ? data.credential_id !== null : !isCredentialId(data.credential_id))
+    || !['pending_expires_at', 'activated_at', 'revoked_at'].every((key) => data[key] === null || timestamp(data[key]))
+    || data.state === 'PENDING' && !timestamp(data.pending_expires_at)
+    || data.state === 'ACTIVE' && !timestamp(data.activated_at)) invalid();
+  return { state: data.state as TotpStatus['state'], algorithm: 'SHA1', digits: 6, period_seconds: 30, window_steps: 0,
+    credential_id: data.credential_id as string | null, pending_expires_at: data.pending_expires_at as number | null,
+    activated_at: data.activated_at as number | null, revoked_at: data.revoked_at as number | null, server_time: data.server_time as number };
+}
+
+const enrollmentErrors: Record<string, string> = {
+  reauthentication_failed: 'Mật khẩu xác nhận không đúng. Vui lòng nhập lại.',
+  invalid_setup_session: 'Enrollment thuộc phiên đăng nhập trước. Hãy hủy đăng ký đang chờ rồi đăng ký lại.',
+  enrollment_expired: 'Đăng ký đã hết hạn. Vui lòng đăng ký lại.',
+  enrollment_response_unavailable: 'Không thể lấy lại secret của đăng ký này. Hãy đồng bộ trạng thái.',
+  totp_verification_failed: 'Mã TOTP không hợp lệ hoặc đã hết chu kỳ. Kiểm tra ngày giờ tự động trên điện thoại rồi thử lại.',
+  totp_enrollment_pending: 'Đã có đăng ký đang chờ. Hãy đồng bộ hoặc khôi phục đăng ký.',
+  totp_already_active: 'TOTP đã được kích hoạt. Hãy đồng bộ trạng thái.',
+  invalid_state_transition: 'Trạng thái TOTP đã thay đổi. Hãy đồng bộ lại.',
+  request_id_payload_conflict: 'Dữ liệu retry không khớp. Hãy đồng bộ trước khi thử lại.',
+  rate_limited: 'Thao tác quá nhiều lần. Vui lòng chờ rồi thử lại.',
+  totp_service_unavailable: 'Dịch vụ TOTP chưa sẵn sàng. Vui lòng liên hệ quản trị viên.',
+};
+
 export function createBackendClient(baseUrl: string, transport: Transport, now = Date.now) {
   const origin = backendOrigin(baseUrl);
-  // Closed set: no client-supplied URLs and no enrollment, pickup or unlock APIs.
-  type Path = '/auth/login' | '/auth/logout' | '/residents' | '/rooms' | '/me/totp';
-  async function request(path: Path, session?: Session, body?: object) {
+  // Closed set: no client-supplied hosts, pickup or unlock APIs.
+  type Path = '/auth/login' | '/auth/logout' | '/residents' | '/rooms' | '/me/totp'
+    | '/me/totp/enrollments' | `/me/totp/enrollments/${string}/activate` | `/me/totp/${string}/revoke`;
+  async function request(path: Path, session?: Session, body?: object, requestId?: string) {
+    if (requestId && !isCredentialId(requestId)) invalid();
     if (session && session.origin !== origin) throw new Error('Phiên đăng nhập thuộc backend khác.');
     if (session && session.expiresAt <= now()) throw new ApiError(401, 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
     const controller = new AbortController();
@@ -45,7 +81,7 @@ export function createBackendClient(baseUrl: string, transport: Transport, now =
       const response = await transport(`${origin}/api/v1${path}`, {
         method: body || path === '/auth/logout' ? 'POST' : 'GET',
         headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}),
-          ...(session ? { Authorization: `Bearer ${session.token}` } : {}) },
+          ...(session ? { Authorization: `Bearer ${session.token}` } : {}), ...(requestId ? { 'X-Request-ID': requestId } : {}) },
         body: body ? JSON.stringify(body) : undefined,
         // expo/fetch enforces this natively: never forward credentials through redirects.
         redirect: 'error', credentials: 'omit', cache: 'no-store', signal: controller.signal,
@@ -53,7 +89,12 @@ export function createBackendClient(baseUrl: string, transport: Transport, now =
       if (response.redirected || response.url !== `${origin}/api/v1${path}`) throw new Error('Backend chuyển hướng không được phép.');
       if (response.status === 401) throw new ApiError(401, path === '/auth/login'
         ? 'Tên đăng nhập hoặc mật khẩu không đúng.' : 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
-      if (response.status === 403) throw new ApiError(403, 'Chỉ tài khoản cư dân được sử dụng Live Mode.');
+      if (response.status >= 400 && path.startsWith('/me/totp/')) {
+        let detail = '';
+        try { const data = record(await response.json()); if (typeof data.detail === 'string' && Object.hasOwn(enrollmentErrors, data.detail)) detail = data.detail; } catch { /* Redact unknown error bodies. */ }
+        if (detail) throw new ApiError(response.status, enrollmentErrors[detail], detail);
+      }
+      if (response.status === 403) throw new ApiError(403, 'Chỉ tài khoản cư dân được sử dụng Live Mode.', 'role_forbidden');
       if (response.status === 426) throw new ApiError(426, 'Backend yêu cầu HTTPS. Kiểm tra cấu hình TLS/proxy.');
       if (response.status < 200 || response.status >= 300) throw new ApiError(response.status,
         response.status === 429 ? 'Thao tác quá nhiều lần. Vui lòng thử lại sau.' : 'Backend chưa xử lý được yêu cầu. Vui lòng thử lại.');
@@ -75,9 +116,7 @@ export function createBackendClient(baseUrl: string, transport: Transport, now =
     },
     async profile(session: Session): Promise<LiveProfile> {
       // Check the RESIDENT-only route first; do not fetch admin directories.
-      const status = record(await request('/me/totp', session));
-      if (!['NOT_ENROLLED', 'PENDING', 'ACTIVE', 'REVOKED', 'EXPIRED'].includes(String(status.state))
-        || status.algorithm !== 'SHA1' || status.digits !== 6 || status.period_seconds !== 30) invalid();
+      const status = parseStatus(await request('/me/totp', session));
       const residents = await request('/residents', session);
       const rooms = await request('/rooms', session);
       if (!Array.isArray(residents) || residents.length !== 1 || !Array.isArray(rooms) || rooms.length !== 1) invalid();
@@ -89,7 +128,29 @@ export function createBackendClient(baseUrl: string, transport: Transport, now =
       // Explicit projection: do not retain any unexpected secret/encryption fields.
       return { resident: { id: Number(resident.id), username: resident.username as string, phone: resident.phone as string, room_code: resident.room_code as string },
         room: { id: Number(room.id), room_code: room.room_code as string },
-        totp: { state: status.state as TotpStatus['state'], algorithm: 'SHA1', digits: 6, period_seconds: 30 } };
+        totp: status };
+    },
+    async totpStatus(session: Session) { return parseStatus(await request('/me/totp', session)); },
+    async enroll(session: Session, password: string, requestId: string) {
+      const data = record(await request('/me/totp/enrollments', session, { password }, requestId));
+      const status = parseStatus(data);
+      if (status.state !== 'PENDING' || data.source !== 'backend' || typeof data.secret !== 'string'
+        || data.expires_at !== status.pending_expires_at) invalid();
+      return { status, secret: data.secret as string };
+    },
+    async activate(session: Session, credentialId: string, totp: string, requestId: string) {
+      if (!isCredentialId(credentialId) || !/^[0-9]{6}$/.test(totp)) invalid();
+      const data = record(await request(`/me/totp/enrollments/${credentialId}/activate`, session, { totp }, requestId));
+      const status = parseStatus(data);
+      if (status.state !== 'ACTIVE' || status.credential_id !== credentialId
+        || data.pickup_available_from !== (Math.floor(status.activated_at! / 30) + 1) * 30) invalid();
+      return status;
+    },
+    async cancelPending(session: Session, credentialId: string, password: string, requestId: string) {
+      if (!isCredentialId(credentialId)) invalid();
+      const status = parseStatus(await request(`/me/totp/${credentialId}/revoke`, session, { password }, requestId));
+      if (status.state !== 'REVOKED' || status.credential_id !== credentialId) invalid();
+      return status;
     },
     async logout(session: Session) { await request('/auth/logout', session); },
   };

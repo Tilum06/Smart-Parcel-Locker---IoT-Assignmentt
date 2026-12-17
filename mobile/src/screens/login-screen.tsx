@@ -54,7 +54,7 @@ export default function LoginScreen() {
         <Button title={live.busy ? 'Đang xác thực…' : 'Đăng nhập Live Mode'} icon="shield" disabled={live.busy || !!configError || !username.trim() || !password} onPress={enterLive} />
         {live.error.startsWith('Không thể xóa phiên') && <Button title="Thử xóa phiên đã lưu" secondary onPress={() => { void logout(); }} />}
       </Card>}
-      {mode === 'demo' ? <><DemoBanner /><Label tone="muted" style={{ textAlign: 'center', fontSize: 12 }}>Thông tin và mã nhận hàng trong Demo Mode đều là dữ liệu mô phỏng.</Label></> : <Label tone="muted">Live Mode chỉ kết nối đăng nhập, hồ sơ và trạng thái TOTP. Chưa hỗ trợ đăng ký TOTP hoặc mở tủ.</Label>}
+      {mode === 'demo' ? <><DemoBanner /><Label tone="muted" style={{ textAlign: 'center', fontSize: 12 }}>Thông tin và mã nhận hàng trong Demo Mode đều là dữ liệu mô phỏng.</Label></> : <Label tone="muted">Live Mode kết nối tài khoản và TOTP riêng của cư dân. Chưa hỗ trợ mở tủ.</Label>}
     </Screen>
   </KeyboardAvoidingView>;
 }

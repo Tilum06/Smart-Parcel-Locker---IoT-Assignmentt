@@ -46,7 +46,7 @@ export function Screen({ children, title, subtitle, back = false, action }: Prop
         </View>
         {action}
       </Row>
-      {mode === 'demo' ? <DemoBanner compact /> : <View style={[styles.demo, { backgroundColor: c.primarySoft }]}><Label style={{ color: c.primary, fontSize: 11, fontWeight: '800' }}>LIVE MODE · TÀI KHOẢN BACKEND</Label><Label tone="muted" style={{ fontSize: 12 }}>Phase 4A · Chưa hỗ trợ mở tủ</Label></View>}
+      {mode === 'demo' ? <DemoBanner compact /> : <View style={[styles.demo, { backgroundColor: c.primarySoft }]}><Label style={{ color: c.primary, fontSize: 11, fontWeight: '800' }}>LIVE MODE · TÀI KHOẢN BACKEND</Label><Label tone="muted" style={{ fontSize: 12 }}>Chưa hỗ trợ mở tủ</Label></View>}
       {children}
     </ScrollView>
   </SafeAreaView>;

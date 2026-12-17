@@ -12,7 +12,8 @@ const origin = 'https://resident.example.test';
 const token = 'unit_test_only_opaque_bearer_123456';
 const resident = { id: 7, username: 'resident-unit-test', phone: 'test-phone', room_code: '001' };
 const room = { id: 2, room_code: '001' };
-const status = { state: 'NOT_ENROLLED', algorithm: 'SHA1', digits: 6, period_seconds: 30 };
+const status = { state: 'NOT_ENROLLED', algorithm: 'SHA1', digits: 6, period_seconds: 30, window_steps: 0,
+  credential_id: null, pending_expires_at: null, activated_at: null, revoked_at: null, server_time: 1000 };
 const session = { origin, token, expiresAt: 4_600_000 };
 function setup() {
   let time = 1_000_000;
@@ -268,7 +269,7 @@ test('route and native adapter integration enforce mode guards and secure networ
   assert.match(provider, /AppState.addEventListener/);
   assert.match(provider, /expireIfNeeded\(\)\.then\(\(\) => controller.refresh\(\)\)/);
   for (const path of ['auth/backend-client.ts', 'auth/live-session.ts', 'auth/token-store.ts', 'state/session-context.tsx', 'screens/live-screen.tsx']) {
-    assert.doesNotMatch(read(path), /from ['"].*(?:data\/demo|demo-totp|use-pickup-timer|secret-vault|provisioned-secret-store)/);
+    assert.doesNotMatch(read(path), /from ['"].*(?:data\/demo|demo-totp|use-pickup-timer)/);
     assert.doesNotMatch(read(path), /from ['"].*async-storage|console\.(?:log|error|warn)\(/);
   }
   const login = read('screens/login-screen.tsx');
