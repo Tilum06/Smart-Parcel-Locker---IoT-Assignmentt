@@ -1,96 +1,62 @@
-# Đặc tả đang áp dụng — IOT-SPL
+# Đặc tả — Smart Parcel Locker MVP v2.1
 
-**Revision 1.3 — M0 baseline revision, 10/11/2026.** Nguồn hiện hành: các quyết định nhóm phê duyệt và tài liệu này. [v1.2 gốc](../PROJECT_SPEC_Smart_Parcel_Locker_v1.2.md) là tài liệu lịch sử, giữ nguyên; các quyết định mới ở đây thay thế nội dung cũ tương ứng. Giữ FR-01…18, NFR-01…08, Issue ID hiện có.
+> **Phạm vi branch:** feat/embedded kế thừa origin/feat/demo-simulator tại fa1c26b. Các nhận xét về Expo starter và firmware test bên dưới được quan sát ở workspace gốc feat/resident-mobile-app (firmware test còn untracked); các source đó không được đưa vào branch tài liệu này.
 
-Thay đổi so với M0 ban đầu: FastAPI + Gateway cùng một ứng dụng Python; USB Serial; 4 microswitch chốt bắt buộc; tài khoản cư dân tạo trước; mã phòng số; mã phiên nhận tại kiosk; mapping ngăn cố định; PlatformIO/Arduino; ưu tiên thử OTA Central. Giao thức byte/enum, tham số và thiết kế triển khai trong INTERFACES vẫn cần review/đo theo [DECISIONS](DECISIONS.md); quyết định kiến trúc không phải minh chứng chạy thành công.
+**Planned baseline, 25/11/2026.** Tài liệu mô tả mục tiêu; API đã có xem [Backend Phase 1](BACKEND_PHASE1.md). Implemented = có source; Planned = chưa tích hợp; Verified = có evidence theo cấu hình; Backlog = ngoài MVP.
 
-## 1. Cấu hình đã duyệt
+## Cấu hình chính thức
 
-| Thành phần | Baseline |
+| Thành phần | MVP v2.1 |
 |---|---|
-| ESP32 #1 Locker A | L01=S, L02=S |
-| ESP32 #2 Locker B | L03=M, L04=L |
-| ESP32 #3 Central | Một project chứa ESP-NOW, USB Serial, LVGL/ST7789 SPI 240×240, keypad 4×4, webserver và OTA |
-| Mỗi ngăn | 1 servo/chốt + 1 cảm biến cửa + 1 microswitch xác nhận chốt gài |
-| Tổng khóa/cảm biến | 4 servo, 4 cảm biến cửa, 4 microswitch chốt; không cảm biến kiện hàng |
-| Firmware | PlatformIO, C/C++, Arduino framework; node dùng chung project và khác cấu hình |
-| PC | Python + FastAPI + SQLite, Backend và Gateway là module trong cùng một ứng dụng; một HTTP server |
-| CoreIOT | Giám sát, điều khiển qua Backend, RuleChain và notification sự cố |
-| Người nhận | Admin tạo trước tài khoản gắn mã phòng dạng chữ số, SĐT và thông tin đăng nhập |
-| Nhận hàng | Đăng nhập + sở hữu đơn + mã phiên nhận hàng ngắn hạn từ kiosk |
+| Central, Node ID 1 | Yolo UNO ESP32-S3; ST7789 SPI 240×240, LVGL, keypad ma trận 4×4; ESP-NOW và USB Serial |
+| Locker Node, Node ID 2 | Yolo UNO ESP32-S3, quản lý đồng thời cả hai ngăn |
+| L01 / L02 | L01 size S; L02 size M; kích thước cơ khí cm chưa đo/chốt |
+| Mỗi ngăn | MG90S 5V 180° + chốt cơ khí; MC-38 NC đọc cửa |
+| PC | FastAPI + SQLite + Gateway Serial/MQTT cùng ứng dụng Python |
+| Client | Resident Mobile App qua REST API; Web App production chưa triển khai |
+| CoreIoT | Giám sát, telemetry, thống kê, cảnh báo qua Gateway PC |
 
-Board YoloUNO/revision, flash/partition, phiên bản thư viện ST7789/LVGL, nguồn/GPIO/model servo/góc quay/debounce vẫn mở. Kích thước cm của S/M/L chưa chốt; số đo v1.2 chỉ minh họa. Shipper tự chọn size theo bảng kích thước được duyệt, hệ thống không đo hàng. Tie-break locker ID nhỏ nhất còn là đề xuất review, còn mapping L01…L04 đã duyệt.
+Không dùng khóa điện 12V, relay, cảm biến kiện hàng, microswitch vị trí chốt, size L hoặc board thứ ba trong MVP. Những thiết bị/thí nghiệm cũ được giữ nguyên; chỉ xem xét mở rộng ở phiên bản sau.
 
-## 2. Must Have — chức năng
+Backend quản lý authentication, authorization, cấp ngăn, dữ liệu và giao dịch. Admin tạo tài khoản cư dân gắn mã phòng và SĐT; input shipper không tự tạo cư dân. Mã phòng là chuỗi số giữ số 0 đầu. Central chỉ thu input, hiển thị kiosk, chuyển request/command/event; không điều khiển servo trực tiếp, không tự cấp ngăn hoặc xác thực quyền nhận hàng. Node thực thi lệnh và báo cửa/kết quả servo. Gateway chỉ làm transport; CoreIoT không thay SQLite làm nguồn sự thật nghiệp vụ.
 
-| ID | Yêu cầu đang áp dụng | Acceptance intent / test |
-|---|---|---|
-| FR-01 | Kiosk nhập/sửa/xem lại mã phòng số, SĐT và S/M/L | Ba trường bắt buộc, không nhập mã phòng chữ; TC-01/23/16C |
-| FR-02 | Đối chiếu phòng + SĐT với tài khoản cư dân admin đã tạo | Chỉ reserve khi có đúng một người nhận hợp lệ; không tự tạo tài khoản; TC-07/23 |
-| FR-03 | Best Fit S→S/M/L, M→M/L, L→L | Chọn ngăn nhỏ nhất đủ size, lưu requested_size/allocated_locker_size, báo nâng size; TC-02/19…22 |
-| FR-04 | Reservation atomic SQLite | Một active transaction/ngăn, không cấp trùng; TC-03 |
-| FR-05 | UNLOCK đúng node/ngăn qua ESP-NOW | Lưu intent/request ID trước gửi, đối chiếu ACK và STATUS, không mở khi offline/UNKNOWN; TC-01/13/24…27/34 |
-| FR-06 | Shipper xác nhận đã đặt hàng | Ghi xác nhận người dùng, không gọi là phép đo hàng; TC-04/18/32 |
-| FR-07 | Cửa và chốt được kiểm chứng độc lập | Node không LOCK khi cửa OPEN/UNKNOWN; chỉ đủ khóa khi door CLOSED + latch ENGAGED mới; TC-05/06/28/30 |
-| FR-08 | Thông báo đơn trong Web App | Chỉ đúng tài khoản thấy đơn/thông báo, một thông báo khi gửi hoàn tất; TC-06/09 |
-| FR-09 | Nhận hàng có auth, ownership và mã phiên kiosk | Mã đúng kiosk/phiên, còn hạn, một lần dùng, giới hạn thử; duplicate không mở thêm; TC-08/09/24/31 |
-| FR-10 | Người nhận xác nhận đã lấy hàng | Chỉ COMPLETED/AVAILABLE khi đủ xác nhận + door cycle đúng phiên + LOCK + latch ENGAGED; TC-10/11/32 |
-| FR-11 | Cảnh báo sự cố | Hết ngăn, cửa mở lâu, lỗi khóa quan sát được, offline, mất kết nối; TC-02/12…14/28/30 |
-| FR-12 | SQLite, intent/result và audit bền vững | Lưu liên kết người nhận, size, trạng thái, confirmation, command intent/result, lỗi; không log SĐT/mã phiên/secret công khai; TC-03/14/29/34 |
-| FR-13 | Admin bảo trì/xử lý ngoại lệ | Không cấp MAINTENANCE; không xóa active transaction; ra bảo trì phải đối chiếu; TC-15 |
-| FR-14 | Webserver tự phát triển trên ESP32 — T07 | Local giám sát/điều khiển có quyền, route Backend; TC-16A/27/33 |
-| FR-15 | PC Gateway hai chiều — T08 | Serial/MQTT worker không chặn HTTP, mọi thay đổi nghiệp vụ qua Backend service; TC-17A/35 |
-| FR-16 | CoreIOT — T11/T12/T13 | Template/dashboard, RuleChain và notification thực, không thay database đơn; TC-12/17B |
-| FR-17 | OTA — T14 | Ưu tiên thử Central sớm, hai version và kiểm sau reboot; phạm vi cuối/điểm cần đối chiếu giảng viên; TC-16B/33 |
-| FR-18 | LVGL — N03 | Form, bảng size đã duyệt, hướng dẫn gửi/nhận và mã phiên trên ST7789 thật; TC-16C/31/33 |
+## Gửi hàng
 
-T06 gắn FR-05. T07/T08/T11/T12/T13/T14/N03 đã có kế hoạch, chưa có code hoặc test thực tế. Mã/điểm đối chiếu thông báo môn học được cung cấp riêng cho nhóm, không phát hành tài liệu đó trong repository public; chỉ giảng viên đánh giá từ minh chứng. OTA chỉ trên Central không tự bảo đảm đủ 2 điểm T14.
+1. Shipper chọn gửi hàng trên kiosk.
+2. Nhập mã phòng.
+3. Nhập SĐT người nhận.
+4. Chọn size S hoặc M.
+5. Central chuyển yêu cầu qua USB Serial tới Backend.
+6. Backend xác minh cư dân và cấp ngăn: S ưu tiên L01, có thể dùng L02 nếu L01 không khả dụng; M chỉ L02. Loại ngăn offline, lỗi, đang dùng hoặc chưa xác định trạng thái. Reserve atomic để không cấp trùng.
+7. Backend lưu UNLOCK intent rồi gửi qua Central/ESP-NOW đến Node.
+8. Node điều khiển servo đúng ngăn, phản hồi kết quả.
+9. Shipper đặt kiện, đóng cửa và xác nhận tại kiosk.
+10. Node báo trạng thái MC-38 và chu kỳ cửa.
+11. Backend yêu cầu LOCK khi có confirmation và CLOSED hợp lệ; Node từ chối LOCK khi OPEN/UNKNOWN.
+12. Backend chỉ hoàn tất khi đủ bằng chứng hợp lệ, chuyển STORED/OCCUPIED.
+13. Cư dân có thể xem kiện trên Mobile App khi phần tích hợp được triển khai.
 
-## 3. Must Have — phi chức năng
+## Nhận hàng — luồng mới Planned
 
-| ID | Ràng buộc / tiêu chí |
-|---|---|
-| NFR-01 | Tách API, business services, persistence và transport trong một ứng dụng Python; Gateway không phân ngăn/hoàn tất; không microservices/broker nội bộ/server thứ hai |
-| NFR-02 | Atomic reservation, request ID chống lặp xuyên transport; semantic guard chống hai request khác ID cho cùng phiên; ACK khác completion; TC-03/24/25/34 |
-| NFR-03 | Timeout/reboot/mất kết nối không tự AVAILABLE; intent lưu trước send, reconcile boot/freshness/command còn hiệu lực; TC-14/26/34 |
-| NFR-04 | Quyền từ session server, chủ đơn + mã phiên kiosk; local/RPC qua service kiểm quyền; request ID không cấp quyền; TC-09/27/31/35 |
-| NFR-05 | Không log/công khai SĐT, mã phòng, pickup_code, mật khẩu/token; mã bí mật được bảo vệ, không mặc định mật khẩu bằng phòng/SĐT; TC-29/31 |
-| NFR-06 | Audit request/transaction/node/ngăn/boot/sequence, thay đổi state, lỗi và mức bằng chứng; không ghi mã phiên vào log công khai |
-| NFR-07 | Hai người review hợp đồng theo từng phần, dependency/version khóa sau xác minh; A/B làm song song bằng fixture, không đợi cloud/OTA cho mọi việc |
-| NFR-08 | Door OPEN/CLOSED/UNKNOWN; servo command state độc lập; latch ENGAGED/NOT_ENGAGED/UNKNOWN. NOT_ENGAGED không chứng minh chốt mở hoàn toàn; không sensor hàng; TC-18/28/30 |
+1. Cư dân đăng nhập Mobile App.
+2. Xem danh sách kiện của mình và chọn kiện cần nhận.
+3. App yêu cầu Backend cấp mã nhận hàng.
+4. Backend tạo **chuỗi 6 chữ số**, giữ số 0 đầu, TTL **30 giây**.
+5. App hiển thị mã và countdown; thời gian Backend quyết định hiệu lực.
+6. Cư dân nhập mã trên keypad kiosk; Central chuyển mã tới Backend qua USB Serial.
+7. Backend xác thực mã, quyền sở hữu, kiện, thời hạn và phạm vi kiosk được phép sử dụng; kiểm trạng thái ngăn/thiết bị.
+8. Nếu hợp lệ, Backend tiêu thụ mã một lần, tạo giao dịch PICKUP và lưu UNLOCK intent trong cùng transaction; gửi UNLOCK đúng ngăn.
+9. Cư dân lấy hàng, đóng cửa và xác nhận tại kiosk. Contract xác nhận kiosk gắn giao dịch và quyền tương ứng là công việc tiếp theo, không phải endpoint Phase 1 đã có.
+10. Node gửi trạng thái cửa/kết quả servo; Backend yêu cầu LOCK khi đủ điều kiện, hoàn tất và giải phóng ngăn khi đủ evidence.
 
-Tham số chưa đo/duyệt: timeout, lease, heartbeat/freshness, buffer, retry/dedup, độ dài/TTL/số lần thử mã phiên, định dạng chi tiết phòng/SĐT, password hashing/session, giới hạn nguồn/radio/latency. Không biến giá trị thử trong INTERFACES thành SLA.
+Mã dùng bộ sinh số ngẫu nhiên phù hợp bảo mật, không trùng giữa các phiên active trong cùng phạm vi xác thực; xử lý collision và cấp/tiêu thụ đồng thời ở Backend. Giới hạn số lần nhập sai và tốc độ thử tại kiosk; ngưỡng v2.1 chưa chốt. Không lưu plaintext lâu dài hoặc vào log/audit/telemetry; thiết kế verifier bảo vệ PIN ngắn phải được review. Mã hết hạn/đã dùng không được tái sử dụng. Backend mất phản hồi thì không mở; không TOTP offline. Retry không tiêu thụ mã hoặc tạo UNLOCK lần hai.
 
-## 4. Identity, phân bổ và mã phiên
+## Evidence và giới hạn vật lý
 
-`room_code` là chuỗi chỉ có chữ số để giữ được số 0 đầu; giới hạn độ dài/format cụ thể chưa duyệt. SĐT là chuỗi; quy tắc chuẩn hóa, tính duy nhất của cặp phòng–SĐT và xử lý dữ liệu admin trùng phải được thiết kế BE-01/02 trước hiện thực. Thiếu/không khớp/không xác định duy nhất thì từ chối, không tự tạo người nhận mới. Admin tạo thông tin đăng nhập riêng; không dùng phòng/SĐT làm mật khẩu mặc định. Password hashing, reset và session policy thuộc phần thiết kế còn mở P-03.
+Door state OPEN/CLOSED/UNKNOWN độc lập với servo action IDLE/UNLOCK_APPLIED/LOCK_APPLIED/ERROR/UNKNOWN. ACK ≠ kết quả servo; LOCK_APPLIED ≠ chốt gài cơ khí. Không có latch_feedback hoặc phép đo hiện diện kiện.
 
-Chỉ cấp ngăn AVAILABLE, online, có snapshot đủ mới/tin cậy, không lỗi/bảo trì/active transaction. Reserve, active transaction và command intent phải nhất quán SQLite; không giữ transaction DB trong lúc chờ radio. Hết ngăn phù hợp thì NO_SUITABLE_LOCKER và không gửi mở.
+Hoàn tất cần confirmation + OPEN→CLOSED đúng transaction/boot/sequence + CLOSED còn mới + LOCK_APPLIED đúng command, không lỗi/offline/unknown. Phase 1 dùng freshness 10 giây; không tự áp thời gian đó làm mọi timeout transport. Lỗi/reboot/mất kết nối giữ reservation và yêu cầu reconcile; không tự AVAILABLE hoặc phát lại UNLOCK mù.
 
-Backend phát mã phiên ngắn hạn cho phiên nhận của kiosk đã xác thực, Central chỉ hiển thị qua ST7789. Khi yêu cầu nhận, người dùng nộp mã; Backend kiểm chủ đơn rồi atomic bind/consume mã với kiosk, tài khoản, kiện và pickup transaction. Mã không được tái dùng để mở lần khác; retry cùng request hợp lệ chỉ trả kết quả cũ. Sai/hết hạn/đã dùng/khác kiosk hoặc phiên/bị giới hạn thử đều không mở. TTL, độ dài, alphabet, attempt budget, lưu digest và session/auth cụ thể chờ P-03/D-06. Mã có thể bị chia sẻ từ xa, không chứng minh tuyệt đối vị trí vật lý và không phải SMS OTP.
+## Hiện trạng
 
-## 5. Trạng thái, workflow và điều kiện hoàn tất
-
-**Ngăn:** AVAILABLE → RESERVED → DEPOSITING → OCCUPIED → COLLECTING → AVAILABLE; FAULT/MAINTENANCE/UNKNOWN. **Đơn:** CREATED → DEPOSITING → STORED → PICKUP_PENDING → COMPLETED; CANCELLED/EXCEPTION. Không đổi các ID/trạng thái cũ thành hệ khác.
-
-Gửi: nhận thông tin → đối chiếu cư dân → reserve + lưu UNLOCK intent trước send → ACK điều khiển/STATUS → quan sát cửa mở và đóng lại đúng phiên → shipper confirmation → Backend lưu/phát LOCK khi cửa đóng hợp lệ → node kiểm tra cửa lần nữa trước servo → ACK và STATUS/LATCH_FEEDBACK mới → STORED/OCCUPIED và thông báo. Confirmation có thể trước hoặc sau đóng cửa; giữ độc lập hai bằng chứng và chỉ phát LOCK khi guard phù hợp. Không buộc UI phải theo một thứ tự confirmation/đóng cửa cứng.
-
-Nhận: đăng nhập/chủ đơn + mã phiên kiosk → tạo pickup transaction duy nhất và lưu UNLOCK intent → điều khiển/door cycle → recipient confirmation trước hoặc sau đóng cửa → LOCK an toàn → COMPLETED/AVAILABLE khi cùng phiên có confirmation, door cycle và door CLOSED + latch ENGAGED sau LOCK. NOT_ENGAGED chỉ nói microswitch không báo gài, không phải UNLOCKED đã xác minh.
-
-Không có door cycle đúng phiên thì không hoàn tất dù cảm biến đang CLOSED/ENGAGED từ trước. ACK transport/servo không đủ. Thiếu bằng chứng, timeout/reboot/mất kết nối không giải phóng; ngăn UNKNOWN/FAULT và transaction EXCEPTION hoặc pending đối chiếu theo D-08. Không LOCK khi cửa OPEN/UNKNOWN, không UNLOCK mới khi trạng thái chưa biết. Policy riêng khi Backend mất kết nối trong lúc cửa mở vẫn chưa chốt, không tự thêm hành vi actuator ngoại tuyến.
-
-## 6. Optional và ngoài phạm vi
-
-| ID | Hạng mục | Trạng thái |
-|---|---|---|
-| OPT-01 | Luân phiên ngăn cùng size | Tùy chọn sau Best Fit; tie-break ID nhỏ nhất đang chờ review |
-| OPT-02 | Thống kê nâng size/hiệu suất | Tùy chọn từ audit |
-| OPT-03 | TinyML | Sau MVP, không triển khai M0–M6 hiện tại |
-
-Không có cảm biến kiện hàng, SMS OTP, SMS/email notification cho đơn, QR/RFID/camera, thanh toán, xác thực shipper thật hay tích hợp hãng vận chuyển trong MVP. Cảm biến cửa và 4 microswitch chốt là bắt buộc. Mã phiên kiosk, Web App notification đơn và CoreIOT notification sự cố vẫn trong phạm vi.
-
-## 7. Truy vết và deliverable môn học
-
-[TEST_PLAN](TEST_PLAN.md) có acceptance, [ISSUES](ISSUES.md) có owner/dependency và [ROADMAP](ROADMAP.md) tách M1 prototype, M2 nền tích hợp/recovery tối thiểu, M3 một ngăn E2E. Mọi tính năng chỉ DONE khi code chạy trên môi trường đích, test/evidence phù hợp và người còn lại review. Các test hiện chỉ là kế hoạch.
-
-DOC-01 cần PDF theo mẫu, tên `[Mã lớp]_[Mã nhóm]_BaoCaoIoT.pdf`, bảng tự đánh giá công nghệ, bảng phân công, ≥5 tham khảo, trích phần kế thừa, GitHub có quyền giảng viên và lịch sử commit của cả hai thành viên, khai báo phạm vi dùng AI, video demo (khuyến nghị 5–10 phút). Mã điểm được tính từ minh chứng, tổng cuối theo thông báo tối đa 10. Mốc tuần 16 phải đối chiếu lịch môn, không tự suy ngày nộp.
+Implemented: backend Phase 1, simulator localhost theo API cũ, Expo starter, helper MQTT và firmware test. Planned: PIN từ App nhập kiosk, API/contract mới, kiosk LVGL/keypad, servo controller và Gateway thật. Chưa có evidence nghiệm thu v2.1. [Pinout](../hardware/PINOUT.md), [interfaces](INTERFACES.md), [roadmap](ROADMAP.md), [test plan](TEST_PLAN.md).

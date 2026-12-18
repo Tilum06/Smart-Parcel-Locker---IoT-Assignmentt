@@ -1,9 +1,15 @@
-# Locker Node — baseline revision 1.3
+# Locker Node — MVP v2.1
 
-Owner **Member A**, HW-01/FW-01/FW-02. M0 chỉ tài liệu, chưa code/config build. Đã chọn PlatformIO, C/C++, Arduino; một project cho #1 L01=S/L02=S và #2 L03=M/L04=L bằng cấu hình, không một project/ngăn.
+**Planned:** một Yolo UNO ESP32-S3 **Node ID 2** quản lý đồng thời **L01=S/L02=M**. Mỗi ngăn có MG90S 5V 180° + chốt cơ khí và MC-38 NC. Nguồn servo 5V ngoài, GND chung Node; Node cấp USB riêng. [Pinout duy nhất](../../hardware/PINOUT.md) chứa bảng đấu dây, GPIO và kiểm nguồn/polarity/góc cần thực hiện.
 
-Mỗi ngăn có servo/chốt, door sensor và microswitch latch bắt buộc. Door OPEN/CLOSED/UNKNOWN, servo command, latch ENGAGED/NOT_ENGAGED/UNKNOWN độc lập. ACK/APPLIED không chứng minh ENGAGED; switch nhả không chứng minh chốt mở hoàn toàn. Node không phân ngăn hoặc cảm biến hàng; không LOCK khi door OPEN/UNKNOWN, không UNLOCK mới khi trạng thái/epoch chưa biết.
+Nhận UNLOCK/LOCK/GET_STATUS qua ESP-NOW từ Central ID 1. ACK chỉ đã nhận; COMMAND_RESULT là kết quả servo; DOOR_EVENT là trạng thái cửa; STATUS là snapshot; ERROR báo lỗi. Kiểm locker/command/transaction/boot/sequence và dedup theo [contract cần chốt](../../docs/INTERFACES.md). LOCK khi OPEN/UNKNOWN phải bị từ chối. Không tự cấp ngăn/xác thực người nhận, không auto AVAILABLE/replay UNLOCK sau reboot. LOCK_APPLIED không chứng minh chốt gài cơ khí; không có latch sensor hoặc cảm biến kiện hàng.
 
-HW-01 có sketch/test jig để đo một ngăn trước FW-01. M1 dùng subset v1 UNLOCK/LOCK/GET_STATUS/ACK/ERROR/DOOR_EVENT/STATUS; M2 bổ sung epoch/dedup/boot/freshness/recovery theo [INTERFACES](../../docs/INTERFACES.md), không protocol khác. ACK không sensor, STATUS/latch evidence riêng, source/target đúng route.
+## Source thử nghiệm đang giữ
 
-Trước build/upload phải xác minh YoloUNO/revision/profile, flash/partition, servo/nguồn/GPIO/góc/debounce/lib version trong D-09/P-02; không tự điền config đoán. Boot không auto AVAILABLE hoặc replay actuator. TC-28/30 bench, TC-24…27/34 radio và epoch là test mục tiêu, chưa chạy. [DECISIONS](../../docs/DECISIONS.md) và [ISSUES](../../docs/ISSUES.md) ghi gate.
+Có test radio/button và MC-38, cùng chương trình relay/khóa 12V Test 8B/8C. Các tài liệu `TEST8A.md`, `TEST8B.md`, `TEST8C.md` (ở workspace gốc, không nằm trong branch tài liệu này) là hướng dẫn/evidence thử nghiệm trước v2.1, giữ nguyên. platformio.ini đang target esp32-s3-devkitc-1 với COM cá nhân; đó chưa là xác nhận board definition Yolo UNO đúng revision. Firmware servo hai ngăn/controller nghiệp vụ chưa tích hợp; không suy test relay PASS thành MG90S PASS.
+
+## Tổ chức tiếp theo
+
+Project PlatformIO C++ Arduino độc lập với Central. Cây mục tiêu đầy đủ tại [Central README](../central-controller/README.md#tổ-chức-mục-tiêu--hai-project-độc-lập): include/pin_config.h và src/main.cpp, servo.cpp, door_sensor.cpp, locker.cpp, espnow.cpp. Common dự kiến protocol.h/device_config.h; chưa bắt buộc tạo file ngay.
+
+Cấu hình tập trung ID/GPIO/số ngăn/tham số; không rải hardcode locker count trong logic. Giữ modular đơn giản, cho phép mở rộng về sau nhưng chưa triển khai thêm node/ngăn. Member 2 phụ trách Node/CoreIoT/MQTT theo [phân công đề xuất](../../docs/ROADMAP.md). [Git workflow](../../docs/GIT_WORKFLOW.md).

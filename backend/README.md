@@ -1,15 +1,11 @@
-# Backend module — Python/FastAPI/SQLite revision 1.3
+# Backend — FastAPI + SQLite, mục tiêu MVP v2.1
 
-Owner **Member B**, BE-01→BE-02→BE-03. Một app PC chứa cả Backend và Gateway, một FastAPI HTTP server; chưa có API/schema/migration/code chạy được. Không tạo microservices, broker nội bộ hoặc server Gateway riêng.
+**Implemented Phase 1:** auth/role/ownership, cư dân/phòng, SQLite migration/seed, allocation atomic L01=S/L02=M, durable command intent, idempotency, state/evidence và tests. Setup Windows, API thật, giới hạn và kết quả kiểm chứng có ngày tại [BACKEND_PHASE1](../docs/BACKEND_PHASE1.md). Simulator cục bộ: [hướng dẫn riêng](demo/README.md).
 
-Backend sở hữu API/auth, business services, persistence SQLite: Best Fit, atomic reservation, identity/ownership, transactions, intent/result/idempotency, audit và Web App notifications. Service gọi transport adapter sau commit intent; workers Serial/MQTT chỉ đẩy event/connection/result qua ingress, không ghi domain. Không giữ transaction SQLite chờ radio.
+Backend chịu trách nhiệm nghiệp vụ, authentication, authorization, cấp ngăn, lưu dữ liệu và giao dịch. Best-fit S ưu tiên L01, có thể L02; M chỉ L02; không cấp ngăn offline/lỗi/đang dùng/unknown. Backend/Gateway là module trong cùng ứng dụng Python, không đổi kiến trúc hiện có.
 
-Admin tạo trước cư dân gắn room_code **chuỗi chỉ chữ số**, recipient_phone chuỗi, credentials riêng; không auto-create từ shipper, không mặc định password bằng phòng/SĐT. BE-01/02 phải thiết kế length/normalization/uniqueness, password hashing/reset/session/provisioning và bảo vệ dữ liệu trước hiện thực (P-03), không tạo credential thật ở M0.
+**Planned v2.1:** Resident Mobile App yêu cầu PIN 6 chữ số/30 giây, giữ 0 đầu; keypad kiosk nhận PIN và chuyển Backend. Backend kiểm owner/parcel/expiry/kiosk scope, chống collision phiên active, giới hạn sai/rate limit, tiêu thụ atomic với tạo PICKUP/UNLOCK intent. Không plaintext lâu dài/log, không mở khi Backend mất phản hồi, không TOTP offline. API/confirm kiosk/verifier và migration cần thiết kế tiếp theo, chưa có source.
 
-Kiosk cấp mã phiên nhận ngắn hạn, resident auth nhập mã khi pickup. Service kiểm ownership/state, kiosk/session, TTL/attempts rồi atomic bind/consume code với owner+parcel+transaction và tạo UNLOCK intent. Code một lần dùng, duplicate request đúng trả kết quả cũ, không dùng lại mở lần khác; không log code, không SMS OTP; có thể chia sẻ từ xa. Tham số/format/digest/session còn review P-03/D-06.
+Phase 1 hiện vẫn dùng **kiosk tạo opaque code → resident gửi code qua API**. Không thể chỉ đổi UI rồi gọi đó là PIN v2.1; [so sánh contract](../docs/INTERFACES.md). Production seed offline; chưa có Serial/MQTT/ESP-NOW adapter thật.
 
-Schema design cần thể hiện L01/L02=S/L03=M/L04=L, fresh sensor state độc lập online, account association, active transaction/reservation, command intent/epoch/deadline/result, confirmations/door cycle, notification/audit, kiosk pickup session one-use. Chưa chốt số bảng. Fixture M1 dùng dữ liệu giả, Best Fit category không cần cm thật. Tie-break ID nhỏ nhất còn P-04 review.
-
-M2 BE-01/02 cùng FW-02/GW-01 xử lý tối thiểu lost ACK/disconnect/boot/expired command trước INT-01. Completion chỉ có user confirmation + door cycle đúng phiên + LOCK result/door CLOSED/latch ENGAGED mới; NOT_ENGAGED không chứng minh mở hoàn toàn. Không tự AVAILABLE hoặc suy từ DB cũ; BE-03 M4 mở rộng recovery/admin, D-08 mất Backend khi cửa mở vẫn cần policy.
-
-Đọc [PROJECT_SPEC](../docs/PROJECT_SPEC.md), [INTERFACES](../docs/INTERFACES.md), [TEST_PLAN](../docs/TEST_PLAN.md). Python/runtime/package versions và Web App framework chưa khóa; chưa có lệnh chạy/migrate/test được xác minh.
+Hoàn tất cần confirmation + OPEN→CLOSED đúng phiên + CLOSED mới (Phase 1: 10 giây) + LOCK_APPLIED đúng command, không lỗi/offline/unknown. Không latch sensor; LOCK_APPLIED chỉ kết quả điều khiển servo, không chứng minh chốt gài. Không HTTP sensor evidence giả trong production; giữ reservation khi lỗi/restart. [Kiến trúc](../docs/ARCHITECTURE.md).

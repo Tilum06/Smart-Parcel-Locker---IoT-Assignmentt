@@ -1,9 +1,9 @@
-# Gateway module trong PC app — revision 1.3
+# Gateway PC — MVP v2.1
 
-Owner **Member B**, GW-01/IOT-01/IOT-02. Gateway và Backend thuộc **cùng một ứng dụng Python + FastAPI + SQLite**, một HTTP server; không app/server/broker nội bộ riêng. Chưa có code/manifest/dependency khóa version.
+**Planned:** module transport trong cùng ứng dụng Python FastAPI + SQLite, không tách HTTP server thứ hai. USB Serial UTF-8 JSON Lines, baud ban đầu 115200 tới Central ID 1; Central chuyển ESP-NOW tới Locker Node ID 2 cho L01=S/L02=M. MQTT nối PC với CoreIoT để giám sát, telemetry, thống kê, cảnh báo; hai ESP32 không bắt buộc Internet trực tiếp.
 
-Gateway sở hữu Serial Gateway, device transport adapter và CoreIOT MQTT worker. USB Serial UTF-8 JSON Lines LF đã chốt D-07; 115200 baud/2048 byte line gồm LF/timeout chỉ thử nghiệm. Parser bounded, line dở/sai không thực thi, debug text tách khỏi protocol. ACK map đúng ACK radio, không thêm sensor; STATUS/event giữ source/target/boot/sequence/epoch và correlation.
+Gateway correlate request/command/transaction/boot/sequence; map ACK, COMMAND_RESULT, DOOR_EVENT, STATUS, ERROR vào boundary thiết bị. Không tự cấp ngăn hoặc quyết định quyền. Backend lưu intent trước gửi và chỉ hoàn tất khi đủ confirmation/cycle/CLOSED mới/LOCK_APPLIED hợp lệ, không lỗi/offline/unknown. ACK không chứng minh servo chạy hay chốt cơ khí đã gài.
 
-Worker I/O không chặn FastAPI; phát device event/connection/transport result tới Backend service, không reserve, complete hoặc ghi SQLite nghiệp vụ trực tiếp. Contract nội bộ submit_device_command/on_device_event/on_connection_status/on_transport_result/invalidate_pending ở [INTERFACES](../docs/INTERFACES.md), không network API thứ hai. Queue/backpressure/lifecycle và version còn review, không sinh abstraction khi chưa cần.
+Implemented hiện chỉ có boundary `backend/devices.py` với PendingDeviceAdapter và hook dispatch/ingest; chưa có Serial/MQTT adapter production, heartbeat/reconcile hoặc STATUS mapper hoàn chỉnh. `tests/coreiot/test5_telemetry.py` là smoke helper dữ liệu giả, không phải Gateway tích hợp. [Contract và mapping cần làm](../docs/INTERFACES.md), [Phase 1](../docs/BACKEND_PHASE1.md).
 
-M1 mock transport/fixtures v1; M2 handshake/status/reconnect, lost ACK/dedup/epoch invalidation tối thiểu trước INT-01. Disconnect không replay queue mù hoặc auto AVAILABLE. RPC MQTT cũng qua Backend auth/state. Không log raw line chứa phone/code/secret, không gửi chúng lên CoreIOT. TC-25…27/34/35 và TC-17A là kế hoạch chưa chạy.
+PIN nhận hàng v2.1 đi từ App → người dùng nhập keypad → Serial → Backend xác thực; Backend không phản hồi thì không mở. API mới chưa triển khai. Không log PIN/SĐT/mã phòng/password/token. Member 1 phụ trách Serial, Member 2 MQTT theo [đề xuất](../docs/ROADMAP.md); schema và tích hợp là việc chung. CoreIoT dùng fixture song song từ phase 0–1.

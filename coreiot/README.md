@@ -1,9 +1,9 @@
-# CoreIOT — baseline revision 1.3
+# CoreIoT — MVP v2.1
 
-Owner **Member B**, IOT-01/IOT-02; tenant/device access chưa kiểm chứng. CoreIOT MQTT adapter/worker thuộc cùng app Python/FastAPI với Backend và Serial, không server/broker nội bộ riêng.
+**Planned:** giám sát, telemetry, thống kê và cảnh báo cho Central ID 1, Locker Node ID 2 và L01=S/L02=M qua MQTT Gateway PC trong cùng ứng dụng Python với Backend. Hai ESP32 không bắt buộc trực tiếp Internet. CoreIoT không là nguồn sự thật đơn hàng hoặc đường mở khóa bỏ qua Backend.
 
-T08 hai chiều, T11 template/dashboard giám sát/điều khiển, T12 RuleChain, T13 notification sự cố. RPC tới worker phải qua Backend service kiểm role/state và lưu intent rồi mới device command, không trực tiếp mở actuator hoặc mutate đơn. Gateway không tự phân ngăn/hoàn tất.
+Schema cần chốt từ phase 0: node/locker identity, door_state, servo_action, trạng thái nghiệp vụ, online/fault, version và thời gian/counter phù hợp. Không latch_feedback/ENGAGED giả hoặc chỉ số hiện diện kiện; MC-38 chỉ đo cửa, servo result không chứng minh gài chốt. Không gửi SĐT, mã phòng, PIN, password/token/verifier.
 
-Telemetry door_state/latch_feedback/servo command, availability/online/errors/count/version; không lock_state suy từ servo, không SĐT/phòng/pickup_code/token. STATUS là evidence riêng, ACK không sensor. Topic/RPC/provisioning/role P-03, ngưỡng/freshness D-06/P-05 còn mở; chỉ lưu export sạch khi đã có tenant.
+Có helper **Implemented** tại tests/coreiot/test5_telemetry.py, gửi dữ liệu giả bằng MQTT; chưa có Dashboard/Gateway production hoặc evidence live v2.1. MQTT ACK chỉ chứng minh broker nhận message theo helper, không chứng minh Dashboard/thiết bị thật. Giữ báo cáo cũ theo ngày/cấu hình, không tự đánh dấu Verified.
 
-Thông báo sự cố CoreIOT khác notification đơn Web App; cả hai vẫn trong MVP dù không SMS OTP. TC-12/17A/17B/29/35 cần log/ảnh/video thật, kế hoạch không phải điểm đạt. Đọc [INTERFACES](../docs/INTERFACES.md)/[TEST_PLAN](../docs/TEST_PLAN.md). DOC-01 cần self-assessment với trạng thái thực, không thêm TinyML/T10/T15.
+Member 2 phụ trách theo [đề xuất](../docs/ROADMAP.md). Chốt telemetry schema → MQTT giả lập → Dashboard → Gateway → cảnh báo/thống kê → mapping thật → E2E; triển khai song song, không đợi Embedded hoàn tất. [Interfaces](../docs/INTERFACES.md), [test plan](../docs/TEST_PLAN.md).
