@@ -129,6 +129,20 @@ def pickup(conn: sqlite3.Connection, parcel_id: str, data: PickupInput, actor: d
         # This response is persisted by idempotency and commits the failed attempt.
         conn.execute('UPDATE kiosk_sessions SET attempts=attempts+1 WHERE id=?', (session['id'],))
         return {'error': 'invalid_kiosk_code'}
+    result = start_pickup(conn, parcel_id, actor)
+    conn.execute('UPDATE kiosk_sessions SET used=1 WHERE id=?', (session['id'],))
+    return result
+
+
+def start_pickup(conn: sqlite3.Connection, parcel_id: str, actor: dict) -> dict:
+    """Shared lifecycle entry after legacy kiosk-code or new TOTP authorization.
+
+    Caller must authorize first and use the same Database.write transaction.
+    This creates intent only; confirmation and device evidence remain mandatory.
+    """
+    parcel = owned_parcel(conn, parcel_id, actor)
+    if parcel['status'] != 'STORED':
+        raise BusinessError(409, 'invalid_state_transition')
     previous = conn.execute("SELECT * FROM transactions WHERE parcel_id=? AND kind='DEPOSIT' "
                             "AND status='COMPLETED'", (parcel_id,)).fetchone()
     if not previous:
@@ -139,7 +153,6 @@ def pickup(conn: sqlite3.Connection, parcel_id: str, data: PickupInput, actor: d
     tx_id = identifier()
     conn.execute('INSERT INTO transactions(id,parcel_id,locker_id,kind,status,active,created_at) '
                  "VALUES (?,?,?,'PICKUP','PENDING',1,?)", (tx_id, parcel_id, locker['id'], time.time()))
-    conn.execute('UPDATE kiosk_sessions SET used=1 WHERE id=?', (session['id'],))
     transition(conn, 'parcels', parcel_id, 'PICKUP_PENDING', parcel_id, tx_id, locker['id'])
     transition(conn, 'lockers', locker['id'], 'COLLECTING', parcel_id, tx_id, locker['id'])
     command(conn, tx_id, 'UNLOCK')

@@ -14,6 +14,7 @@ from .services import (allocate, confirm, create_kiosk_session, idempotent,
                        owned_parcel, pickup)
 from .state import BusinessError
 from .totp_api import create_router as create_totp_router
+from .kiosk_api import create_router as create_kiosk_router
 
 bearer = HTTPBearer(auto_error=False)
 RequestID = Annotated[str, Header(alias='X-Request-ID', min_length=1, max_length=128)]
@@ -196,4 +197,5 @@ def create_router(db: Database) -> APIRouter:
             return dict(row)
 
     router.include_router(create_totp_router(db, roles('RESIDENT'), bearer))
+    router.include_router(create_kiosk_router(db, roles('KIOSK'), bearer))
     return router
