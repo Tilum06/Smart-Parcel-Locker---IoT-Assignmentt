@@ -1,3 +1,5 @@
+> Central USB MVP: tại chi tiết kiện STORED, nhấn **Chọn kiện này và xem TOTP**; backend lưu intent 120 giây rồi App mới hiện mã sáu số/30 giây và kiện đã chọn. Kiosk không chọn kiện. Đổi kiện cần chờ chu kỳ tiếp theo. Nếu thiếu Node, Central báo chờ thiết bị và kiện vẫn STORED; không có xác nhận nhận hàng giả.
+
 # Smart Parcel — Resident Mobile UI
 
 Resident App MVP tiếng Việt, Android-first, trên dự án Expo SDK 58 / React Native / Expo Router hiện có. Live Mode có đăng nhập, bưu kiện/tủ, lịch sử, thông báo trong ứng dụng, TOTP riêng của cư dân và luồng nhận hàng bằng room + TOTP tại kiosk. Demo Mode và TOTP TEST giữ nguyên. Không thêm dependency hoặc hạ tầng push; backend bổ sung API kiosk, firmware vẫn cần tích hợp.
@@ -51,13 +53,13 @@ Chi tiết/pickup tự chọn giao diện Demo hoặc Live theo phiên. Route `/
 
 1. Người gửi hoàn tất deposit bằng luồng backend/thiết bị có sẵn. Bưu kiện cư dân chuyển STORED; app tự tải và báo hàng đến.
 2. Cư dân đến kiosk, nhập room code rồi đọc TOTP sáu chữ số từ app để nhập lên keypad. Kiosk gọi `POST /api/v1/kiosk/totp/verify` với bearer KIOSK riêng và request UUID. App không chứa credential KIOSK.
-3. Backend xác minh TOTP account-specific, replay và room; trả grant 60 giây cùng danh sách kiện của đúng cư dân. Nếu có nhiều kiện, chọn một kiện trên kiosk rồi gọi `POST /api/v1/kiosk/pickups`. Chỉ kiosk được bắt đầu UNLOCK intent.
+3. Backend xác minh TOTP account-specific, replay và room; trả grant 60 giây cùng danh sách kiện của đúng cư dân. Kiện phải được chọn trước trên App qua pickup-intent; grant chỉ chứa kiện đó trước khi gọi `POST /api/v1/kiosk/pickups`. Chỉ kiosk được bắt đầu UNLOCK intent.
 4. App không có form mã kiosk, call bắt đầu pickup hoặc nút mở tủ từ xa. Màn hình nhận hàng chỉ hướng dẫn tới kiosk, hiển thị TOTP và tự đọc trạng thái. Luồng legacy backend vẫn giữ cho client cũ.
 5. Sau khi lấy hàng và đóng cửa, cư dân xác nhận trên kiosk (API mới) hoặc app (API confirm cũ của đúng chủ). Confirmation không tự đặt COMPLETED. Backend vẫn cần OPEN→CLOSED, CLOSED mới và LOCK_APPLIED đúng giao dịch. Lịch sử app chỉ hiện sau GET backend xác nhận hoàn tất.
 
 Contract kiosk, retry, expiry và simulator CLI nằm ở [backend README](../backend/README.md#kiosk-totp-pickup-mvp). Firmware keypad/LCD và gateway vẫn cần nối các endpoint mới qua HTTPS và pipeline thiết bị hiện có; không có kiểm thử vật lý Samsung + ESP32 trong thay đổi này.
 
-Checklist nhanh: login cư dân → deposit vào L01/L02 bằng hệ thống hiện có → chờ tối đa một chu kỳ poll → xem badge/thông báo → lọc/chi tiết bưu kiện → nhập room + TOTP tại kiosk → chọn một kiện → lấy hàng/đóng cửa → xác nhận → kiểm tra vẫn chờ khi chưa có LOCK_APPLIED → lịch sử chỉ hiện sau khi backend hoàn tất. Thử tắt mạng, đưa app về nền rồi mở lại, hết phiên login, logout và chuyển sang Demo để kiểm tra phân tách dữ liệu.
+Checklist nhanh: login cư dân → deposit vào L01/L02 bằng hệ thống hiện có → chờ tối đa một chu kỳ poll → xem badge/thông báo → lọc/chi tiết bưu kiện → chọn kiện trên App → nhập room + TOTP tại kiosk → lấy hàng/đóng cửa → xác nhận → kiểm tra vẫn chờ khi chưa có LOCK_APPLIED → lịch sử chỉ hiện sau khi backend hoàn tất. Thử tắt mạng, đưa app về nền rồi mở lại, hết phiên login, logout và chuyển sang Demo để kiểm tra phân tách dữ liệu.
 
 ## Phạm vi Demo Mode
 

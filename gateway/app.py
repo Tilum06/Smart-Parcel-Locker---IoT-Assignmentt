@@ -8,11 +8,12 @@ import json
 import logging
 import os
 import threading
+import time
 
 from backend.db import Database
 from backend.main import create_app as backend_app
 from backend.state import BusinessError
-from .bridge import MAX_LINE_BYTES, SerialBridge
+from .central_bridge import MAX_LINE_BYTES, CentralBridge
 
 
 logger = logging.getLogger(__name__)
@@ -38,17 +39,26 @@ def serve(db, port, bearer, stop, *, serial_factory=None):
                     if wire.write(frame) != len(frame):
                         raise OSError('Incomplete serial write')
 
-                bridge = SerialBridge(db, bearer, send)
+                bridge = CentralBridge(db, bearer, send)
                 buffer = bytearray()
+                line_started = None
+                dropping = False
                 while not stop.is_set():
                     chunk = wire.read(256)
-                    buffer.extend(chunk)
-                    if len(buffer) > MAX_LINE_BYTES and b'\n' not in buffer:
-                        raise OSError('Oversized serial frame')
-                    while b'\n' in buffer:
-                        line, _, remainder = buffer.partition(b'\n')
-                        buffer = bytearray(remainder)
-                        bridge.receive(bytes(line) + b'\n')
+                    now = time.monotonic()
+                    if line_started is not None and now - line_started > 0.5:
+                        buffer.clear(); dropping = True; line_started = None
+                    for byte in chunk:
+                        if byte == 10:
+                            if not dropping:
+                                bridge.receive(bytes(buffer) + b'\n')
+                            buffer.clear(); dropping = False; line_started = None
+                        elif not dropping:
+                            if line_started is None:
+                                line_started = now
+                            buffer.append(byte)
+                            if len(buffer) > MAX_LINE_BYTES:
+                                buffer.clear(); dropping = True; line_started = None
                     bridge.tick()
         except BusinessError as exc:
             # Only fixed internal reason codes, never serial payloads or bearer values.

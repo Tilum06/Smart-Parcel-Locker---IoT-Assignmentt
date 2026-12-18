@@ -2,29 +2,15 @@
 
 Module Gateway chạy **trong cùng ứng dụng Python FastAPI + SQLite**, không là server HTTP thứ hai. USB Serial UTF-8 JSON Lines (baud 115200 thử nghiệm) tới **Central ESP32-S3 #1**; Central chuyển ESP-NOW tới **Locker Node #2** điều khiển L01/L02. Gateway route/correlate command, ACK, COMMAND_RESULT, DOOR_EVENT và STATUS; không trực tiếp phân bổ ngăn/chuyển trạng thái nghiệp vụ. MQTT adapter đẩy trạng thái được phép công bố lên CoreIOT, nhận RPC qua Backend auth/service. Không log SĐT, mã phòng, mã nhận, password/token.
 
-## PC Gateway MVP hiện có
+## Central USB MVP hiện tại
 
-`bridge.py` gọi trực tiếp service `backend.kiosk_pickup` và `backend.devices.ingest`
-trong cùng tiến trình/database. `app.py` thêm một worker USB vào lifespan ứng dụng
-FastAPI hiện hữu; không thêm server hay endpoint nhận sensor từ Internet. Token
-KIOSK và authorization token giữ trên PC, không chuyển xuống ESP32. HTTPS của các
-API hiện hữu vẫn bắt buộc. Worker không tạo tài khoản, key, credential hay dữ liệu mẫu.
+`app.py` dùng `central_bridge.py`: envelope Central `protocol_version/message_type/source_node_id/target_node_id/request_id/transaction_id/locker_id/boot_id/sequence/payload`, JSON Lines 115200, tối đa 768 byte/dòng, partial timeout 500ms. HELLO/HELLO_ACK ràng buộc Central boot; sequence tăng, HEARTBEAT mỗi giây, mất liveness 5 giây thì reconnect. Gateway gọi service Backend trong cùng tiến trình/database; không đưa bearer hoặc grant token xuống ESP32.
 
-**Chưa phải demo vật lý hoàn tất:** checkout hiện tại không có `platformio.ini`
-hay source firmware hai board, chỉ README và artifacts cũ trong `.pio`. Kiểm tra
-các branch local tìm thấy Central tại `feat/central-controller` / `4847f33`, cùng
-pinout baseline tại `feat/embedded` / `65801fb`; không tìm thấy source Locker Node
-trong các branch hiện có. Không merge branch hoặc dùng binary cũ thay source.
-Giao thức PC dưới đây đã kiểm thử bằng giả lập, **chưa được firmware trên ESP32
-triển khai hoặc xác nhận tương thích**. MQTT không được triển khai trong thay đổi này.
+App chọn kiện trước qua `POST /api/v1/me/totp/pickup-intent` (RESIDENT/HTTPS). Intent có hạn 120 giây; đổi kiện cần chờ chu kỳ TOTP kế tiếp để cùng một mã không đổi nghĩa. Kiosk chỉ nhập Room + TOTP. Backend trả đúng kiện đã chọn, không chọn mặc định, kể cả khi chỉ có một kiện.
 
-Central ở branch kia dùng envelope `protocol_version/message_type/payload`, boot
-ID 16 ký tự và codec ESP-NOW `SPL` đã có; **không tương thích trực tiếp** với JSON
-`kind/link_id` bên dưới. Source đó hiện nhập pickup code nhưng chưa nhập room cho
-pickup, chưa có parcel choices. Cần nối `central.cpp` (Room/Pickup/Select),
-`protocol.cpp`, `serial_comm.cpp`, `espnow.cpp` và Gateway với một contract thống
-nhất trước flash; không chạy Gateway này với firmware cũ rồi coi là đã tích hợp.
-Không bật `contract_approved` hay bỏ encrypted-peer guards để né bước này.
+Trong giai đoạn USB-only: ESP-NOW mặc định tắt tại Central. Deposit kiểm tra thật Room/Phone/Size qua service; Pickup xác thực TOTP và intent thật. Cả hai trả `RESPONSE WAITING_DEVICE` khi thiếu Node. Không cấp ngăn offline, không tạo command, không phát thiết bị thành công hay COMPLETED. Pickup cần dữ liệu STORED hợp lệ đã có; Gateway không tự seed kiện. Nhấn #/* quay về Home; chọn lại trên App ở chu kỳ mới để thử Pickup lần nữa.
+
+`bridge.py` và phần `kind/link_id` phía dưới là adapter/evidence cũ, không được worker hiện tại dùng. Chưa kiểm tra qua USB vật lý; hai smoke API/Serial ở `backend/tests/test_central_mvp_smoke.py` không thay kiểm thử board.
 
 ### Chạy PC
 

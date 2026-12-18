@@ -16,11 +16,15 @@ from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import Field
 
-from . import security, totp_credentials as credentials, totp_enrollment as enrollment
+from . import kiosk_pickup, security, totp_credentials as credentials, totp_enrollment as enrollment
 from .auth import digest
 from .db import Database
 from .schemas import Input
 from .state import BusinessError
+
+
+class PickupIntentInput(Input):
+    parcel_id: UUID
 
 
 class EnrollmentInput(Input):
@@ -80,6 +84,10 @@ def create_router(db: Database, resident_dependency: Callable, bearer: HTTPBeare
         now = enrollment.now_seconds()
         with db.read() as conn:
             return enrollment.configuration(credentials.get_credential_status(conn, actor['id'], now=now), now)
+
+    @router.post('/pickup-intent')
+    def pickup_intent(data: PickupIntentInput, actor: Resident, token: Bearer) -> dict:
+        return kiosk_pickup.select_intent(db, actor['id'], digest(token.credentials), str(data.parcel_id))
 
     @router.post('/enrollments', status_code=201)
     def enroll(data: EnrollmentInput, actor: Resident, token: Bearer, request_id: RequestID) -> JSONResponse:

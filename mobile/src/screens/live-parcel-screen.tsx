@@ -33,7 +33,11 @@ function ParcelSession({ id, pickup }: { id: string; pickup: boolean }) {
       {!pickup && parcel.status === 'STORED' && <Button title="Hướng dẫn nhận tại kiosk" icon="key" onPress={() => router.push({ pathname: '/pickup/[id]', params: { id: parcel.id } })} />}
       {!pickup && parcel.status === 'PICKUP_PENDING' && <Button title="Tiếp tục / xác nhận nhận hàng" icon="check" onPress={() => router.push({ pathname: '/pickup/[id]', params: { id: parcel.id } })} />}
       {pickup && parcel.status === 'STORED' && <Card>
-        <Label tone="title">Nhận hàng bằng TOTP tại kiosk</Label><Label tone="muted">1. Đến kiosk và nhập mã phòng của bạn.</Label><Label tone="muted">2. Mở TOTP cư dân trên ứng dụng, nhập sáu chữ số lên bàn phím kiosk.</Label><Label tone="muted">3. Chọn một bưu kiện trên kiosk nếu có nhiều kiện. Kiosk xác thực và mở đúng tủ.</Label><Label tone="muted">Ứng dụng không gửi lệnh mở tủ từ xa. Khi kiosk tạo phiên nhận, màn hình này sẽ tự cập nhật.</Label>
+        <Label tone="title">Nhận hàng bằng TOTP tại kiosk</Label><Label tone="muted">1. Chọn kiện này trên ứng dụng trước khi xem TOTP.</Label><Label tone="muted">2. Tại kiosk, nhập mã phòng và TOTP 6 số.</Label><Label tone="muted">3. Kiosk xác thực đúng kiện đã chọn. Nếu thiết bị chưa sẵn sàng, giao dịch sẽ chờ.</Label>
+        <Button title="Chọn kiện này và xem TOTP" icon="key" disabled={data.actionBusy} onPress={async () => {
+          await data.controller?.selectPickup(parcel.id);
+          if (data.controller?.getSnapshot().pickupIntent?.parcel_id === parcel.id) router.push('/totp');
+        }} /><Label tone="muted">Ứng dụng không gửi lệnh mở tủ từ xa. Khi kiosk tạo phiên nhận, màn hình này sẽ tự cập nhật.</Label>
       </Card>}
       {pickup && parcel.status === 'PICKUP_PENDING' && <Card>
         <Label tone="title">Lấy hàng và đóng cửa tủ</Label><Label tone="muted">Chỉ xác nhận sau khi bạn đã lấy bưu kiện và đóng cửa. Nút này không tự đánh dấu bưu kiện đã nhận; backend vẫn chờ sự kiện cửa và kết quả khóa từ thiết bị.</Label>

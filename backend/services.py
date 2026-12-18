@@ -47,12 +47,17 @@ def command(conn: sqlite3.Connection, transaction_id: str, action: str) -> str:
     return command_id
 
 
-def allocate(conn: sqlite3.Connection, data: DepositInput) -> dict:
+def deposit_recipient(conn: sqlite3.Connection, data: DepositInput) -> sqlite3.Row:
     resident = conn.execute('SELECT r.id FROM residents r JOIN rooms rm ON rm.id=r.room_id '
                             'WHERE rm.room_code=? AND r.phone=?',
                             (data.room_code, data.recipient_phone)).fetchone()
     if not resident:
         raise BusinessError(404, 'recipient_not_found')
+    return resident
+
+
+def allocate(conn: sqlite3.Connection, data: DepositInput) -> dict:
+    resident = deposit_recipient(conn, data)
     sizes = ('S', 'M') if data.parcel_size == 'S' else ('M', 'M')
     locker = conn.execute("SELECT * FROM lockers l WHERE size IN (?,?) AND state='AVAILABLE' "
                           'AND online=1 AND NOT EXISTS (SELECT 1 FROM transactions t '

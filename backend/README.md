@@ -1,3 +1,7 @@
+## Cập nhật Central USB MVP
+
+Schema v3 thêm `pickup_intents` và binding parcel của grant. App RESIDENT gọi `POST /api/v1/me/totp/pickup-intent` qua HTTPS với body `{"parcel_id":"<UUID>"}`; trả parcel_id/expires_at/server_time. Intent 120 giây, một kiện/cư dân; chỉ đổi kiện từ chu kỳ 30 giây tiếp theo. Verify Room + TOTP chỉ trả kiện đã chọn, có `selected_parcel_id`; không chọn ở Kiosk như tài liệu lịch sử bên dưới. Selection không tạo UNLOCK; grant vẫn không thể lấy kiện khác. Gateway hiện dùng `central_bridge.py` và trả WAITING_DEVICE khi chưa có Node, không sinh completion. Cách chạy PC xem `gateway/README.md`.
+
 ## Phase 3G: Resident TOTP enrollment API
 
 Các endpoint mới yêu cầu HTTPS và bearer role RESIDENT. TLS có thể kết thúc tại reverse proxy được cấu hình tin cậy ở ASGI server; không tin trực tiếp header `X-Forwarded-Proto` do client gửi. HTTP vào các endpoint TOTP trả 426. API legacy giữ nguyên.

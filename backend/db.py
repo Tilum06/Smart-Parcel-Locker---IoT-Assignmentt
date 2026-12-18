@@ -69,7 +69,7 @@ INSERT INTO lockers(id,size,state,online,node_id) VALUES
 """
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # Additive migration only. No credentials, secrets or authorization grants are seeded.
 # Rate-limit bucket keys reserve scoped keyed digests, never raw room codes or OTPs.
@@ -163,6 +163,18 @@ CREATE INDEX security_events_account_created ON security_events(account_id,creat
 """
 
 
+MIGRATION_V3 = """
+CREATE TABLE pickup_intents (
+ resident_id INTEGER PRIMARY KEY REFERENCES residents(id),
+ parcel_id TEXT NOT NULL REFERENCES parcels(id),
+ credential_id TEXT NOT NULL REFERENCES totp_credentials(id),
+ selected_step INTEGER NOT NULL,
+ expires_at INTEGER NOT NULL,
+ used INTEGER NOT NULL DEFAULT 0 CHECK(used IN (0,1)));
+ALTER TABLE pickup_authorizations ADD COLUMN selected_parcel_id TEXT REFERENCES parcels(id);
+"""
+
+
 class Database:
     def __init__(self, path: str) -> None:
         self.path = path
@@ -182,7 +194,7 @@ class Database:
                 raise RuntimeError('Database schema is newer than this application')
             if version < 0:
                 raise RuntimeError('Unsupported database schema version')
-            for target, schema in ((1, SCHEMA), (2, MIGRATION_V2)):
+            for target, schema in ((1, SCHEMA), (2, MIGRATION_V2), (3, MIGRATION_V3)):
                 if version < target:
                     # execute individually: executescript would implicitly commit BEGIN.
                     for statement in schema.split(';'):

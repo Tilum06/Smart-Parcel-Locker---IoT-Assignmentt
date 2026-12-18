@@ -4,10 +4,11 @@ import { arrivalNotices, latestTransaction, pickupCompleted, type ArrivalNotice,
 export type ResidentDataState = {
   parcels: ResidentParcel[]; transactions: ParcelTransaction[]; notifications: ArrivalNotice[];
   loaded: boolean; refreshing: boolean; error: string; updatedAt: number | null;
+  pickupIntent: { parcel_id: string; expires_at: number } | null;
   actionBusy: boolean; actionMessage: string; actionParcelId: string | null;
 };
 export const emptyResidentData: ResidentDataState = { parcels: [], transactions: [], notifications: [], loaded: false,
-  refreshing: false, error: '', updatedAt: null, actionBusy: false, actionMessage: '', actionParcelId: null };
+  pickupIntent: null, refreshing: false, error: '', updatedAt: null, actionBusy: false, actionMessage: '', actionParcelId: null };
 class PickupError extends Error {}
 
 /** Session-only data. Backend is the source of truth; never optimistically collect a parcel. */
@@ -73,6 +74,11 @@ export function createResidentData(client: ReturnType<typeof createBackendClient
     refresh,
     poll: () => active && !state.actionBusy ? refresh() : Promise.resolve(),
     markRead(id?: string) { emit({ notifications: state.notifications.map((notice) => !id || notice.id === id ? { ...notice, read: true } : notice) }); },
+    selectPickup(parcelId: string) { return action(parcelId, async (ticket) => {
+      emit({ pickupIntent: null });
+      const selected = await client.selectPickup(session, parcelId);
+      if (current(ticket)) emit({ pickupIntent: selected, actionMessage: 'Đã chọn kiện. Nhập mã phòng và TOTP tại kiosk trong 2 phút.' });
+    }); },
     confirmPickup(parcelId: string) { return action(parcelId, async (ticket) => {
       const parcel = state.parcels.find((item) => item.id === parcelId);
       if (!parcel) throw new PickupError('Bưu kiện không thuộc danh sách của bạn.');

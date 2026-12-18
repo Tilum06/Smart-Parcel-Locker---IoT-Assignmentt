@@ -20,7 +20,11 @@ void setup() {
         static_cast<unsigned long>(esp_random()),static_cast<unsigned long>(esp_random()));
     controller.reset(new central::Central(boot));
     display_init();keypad_init();
+#if defined(CENTRAL_ENABLE_ESPNOW) && CENTRAL_ENABLE_ESPNOW
     const bool radio=espnow_init(central_radio_config());
+#else
+    const bool radio=false;
+#endif
     controller->radio_ready(radio);
     controller->diagnostic("ST7789_SPI",display_ready());
     controller->diagnostic("ESP_NOW_PROVISIONED",radio);

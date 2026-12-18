@@ -185,12 +185,23 @@ void Central::gateway(const Message& m,uint32_t now) {
             (screen_!=Screen::Waiting && screen_!=Screen::Closing && screen_!=Screen::Error)) return;
         const std::string status=field(m,"status");
         if (!transaction_.empty() && (m.transaction!=transaction_ || m.locker!=locker_)) return;
+        if (status=="WAITING_DEVICE") {
+            gateway_sequence_=m.sequence; gateway_seen_=now;
+            if (!transaction_.empty()) { fail("Waiting for locker device"); return; }
+            request_.clear(); recovery_=false; operation_.clear();
+            fail("Waiting for locker device"); return;
+        }
         if (status=="REJECTED") {
             gateway_sequence_=m.sequence; gateway_seen_=now;
             // Only a definitive rejection before allocation releases the kiosk session.
             if (transaction_.empty()) { recovery_=false; request_.clear(); }
             const auto code=field(m,"code");
-            fail(code=="EXPIRED_CODE"?"TOTP expired":code=="INVALID_CODE"?"Invalid room or TOTP":
+            fail(code=="RECIPIENT_NOT_FOUND"?"Room or phone not found":
+                code=="PICKUP_INTENT_REQUIRED"?"Select parcel in App first":
+                code=="SELECTED_PARCEL_UNAVAILABLE"?"Selected parcel unavailable":
+                code=="INVALID_INPUT"?"Check room, phone or size":
+                code=="BACKEND_UNAVAILABLE" || code=="BACKEND_OFFLINE"?"Service unavailable":
+                code=="RATE_LIMITED"?"Too many attempts: wait":code=="EXPIRED_CODE"?"TOTP expired":code=="INVALID_CODE"?"Invalid room or TOTP":
                 code=="PICKUP_SELECTION_UNSUPPORTED" || code=="NOT_SUPPORTED"?"App-selected pickup not supported":"Request rejected"); return;
         }
         if (status=="COMPLETED") {

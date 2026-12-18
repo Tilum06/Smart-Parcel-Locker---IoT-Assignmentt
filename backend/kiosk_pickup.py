@@ -53,14 +53,14 @@ def _failure(conn: sqlite3.Connection, buckets: dict[str, str], actor_id: int, r
                  "VALUES (?,'KIOSK_TOTP_REJECTED',?,?)", (now, reason.upper(), actor_id))
 
 
-def _eligible(conn: sqlite3.Connection, resident_id: int) -> list[dict]:
+def _eligible(conn: sqlite3.Connection, resident_id: int, online: bool = True) -> list[dict]:
     return [dict(row) for row in conn.execute(
         "SELECT p.id AS parcel_id,p.requested_size,d.locker_id FROM parcels p "
         "JOIN transactions d ON d.parcel_id=p.id AND d.kind='DEPOSIT' AND d.status='COMPLETED' "
         "JOIN lockers l ON l.id=d.locker_id WHERE p.resident_id=? AND p.status='STORED' "
-        "AND l.state='OCCUPIED' AND l.online=1 AND NOT EXISTS "
+        "AND l.state='OCCUPIED' AND (?=0 OR l.online=1) AND NOT EXISTS "
         '(SELECT 1 FROM transactions t WHERE t.active=1 AND (t.parcel_id=p.id OR t.locker_id=l.id)) '
-        'ORDER BY p.created_at,p.id', (resident_id,))]
+        'ORDER BY p.created_at,p.id', (resident_id, int(online)))]
 
 
 def _grant_token(key: bytes, authorization_id: str, kiosk_id: int) -> str:
@@ -105,9 +105,12 @@ def _verify(conn: sqlite3.Connection, actor_id: int, data: dict, key: bytes, now
     row, step = matches[0]
     if row['last_accepted_step'] is not None and step <= row['last_accepted_step']:
         raise BusinessError(403, 'totp_replayed')
-    parcels = _eligible(conn, row['resident_id'])
+    intent = conn.execute('SELECT * FROM pickup_intents WHERE resident_id=?', (row['resident_id'],)).fetchone()
+    if not intent or intent['used'] or intent['expires_at'] <= now or intent['credential_id'] != row['id']:
+        raise BusinessError(409, 'pickup_intent_required')
+    parcels = [p for p in _eligible(conn, row['resident_id'], online=False) if p['parcel_id'] == intent['parcel_id']]
     if not parcels:
-        raise BusinessError(409, 'no_eligible_parcels')
+        raise BusinessError(409, 'selected_parcel_unavailable')
     changed = conn.execute('UPDATE totp_credentials SET last_accepted_step=? WHERE id=? '
                            "AND state='ACTIVE' AND (last_accepted_step IS NULL OR last_accepted_step<?)",
                            (step, row['id'], step))
@@ -117,12 +120,13 @@ def _verify(conn: sqlite3.Connection, actor_id: int, data: dict, key: bytes, now
     token = _grant_token(key, grant_id, actor_id)
     expires = now + AUTHORIZATION_TTL_SECONDS
     conn.execute('INSERT INTO pickup_authorizations(id,token_hash,credential_id,resident_id,room_id,kiosk_id,'
-                 "created_at,expires_at,state) VALUES (?,?,?,?,?,?,?,?,'ISSUED')",
-                 (grant_id, digest(token), row['id'], row['resident_id'], row['room_id'], actor_id, now, expires))
+                 "created_at,expires_at,state,selected_parcel_id) VALUES (?,?,?,?,?,?,?,?,'ISSUED',?)",
+                 (grant_id, digest(token), row['id'], row['resident_id'], row['room_id'], actor_id, now, expires, intent['parcel_id']))
+    conn.execute('UPDATE pickup_intents SET used=1 WHERE resident_id=?', (row['resident_id'],))
     conn.execute('INSERT INTO security_events(created_at,event,actor_id,account_id,credential_id,authorization_id) '
                  "VALUES (?,'KIOSK_TOTP_ACCEPTED',?,?,?,?)", (now, actor_id, row['account_id'], row['id'], grant_id))
     return Result(201, {'authorization_id': grant_id, 'authorization_token': token, 'expires_at': expires,
-                        'server_time': now, 'parcels': parcels})
+                        'server_time': now, 'parcels': parcels, 'selected_parcel_id': intent['parcel_id']})
 
 
 def _status(conn: sqlite3.Connection, grant: sqlite3.Row) -> dict:
@@ -148,6 +152,8 @@ def _action(conn: sqlite3.Connection, actor_id: int, operation: str, data: dict,
         if grant['state'] != 'ISSUED':
             raise BusinessError(409, 'pickup_authorization_consumed')
         resident = _resident(conn, grant)
+        if data['parcel_id'] != grant['selected_parcel_id']:
+            raise BusinessError(403, 'selected_parcel_mismatch')
         if data['parcel_id'] not in {parcel['parcel_id'] for parcel in _eligible(conn, grant['resident_id'])}:
             raise BusinessError(409, 'parcel_not_eligible')
         result = services.start_pickup(conn, data['parcel_id'], resident)
@@ -210,7 +216,7 @@ def mutate(db: Database, actor_id: int, session_hash: str, request_id: str, oper
                 except BusinessError as exc:
                     return Result(exc.status, {'detail': exc.code})
                 body['authorization_token'] = _grant_token(key, grant['id'], actor_id)
-                body['parcels'] = _eligible(conn, grant['resident_id'])
+                body['parcels'] = [p for p in _eligible(conn, grant['resident_id'], online=False) if p['parcel_id'] == grant['selected_parcel_id']]
             return Result(old['http_status'], body)
         conn.execute('SAVEPOINT kiosk_action')
         try:
@@ -238,3 +244,32 @@ def pickup_status(db: Database, actor_id: int, session_hash: str, transaction_id
         grant = _authorization(conn, actor_id, grant['id'], token)
         _resident(conn, grant, require_active=False)
         return _status(conn, grant)
+
+
+def select_intent(db: Database, actor_id: int, session_hash: str, parcel_id: str) -> dict:
+    """Selection only, including offline lockers. Never creates an unlock intent."""
+    with db.write() as conn:
+        now = now_seconds()
+        actor = conn.execute("SELECT a.* FROM accounts a JOIN auth_sessions s ON s.account_id=a.id "
+                             "WHERE a.id=? AND a.role='RESIDENT' AND s.token_hash=? AND s.expires_at>?",
+                             (actor_id, session_hash, now)).fetchone()
+        if actor is None:
+            raise BusinessError(401, 'invalid_or_expired_token')
+        credential = conn.execute("SELECT id,last_accepted_step FROM totp_credentials WHERE account_id=? AND state='ACTIVE'", (actor_id,)).fetchone()
+        if credential is None:
+            raise BusinessError(409, 'totp_not_active')
+        if parcel_id not in {p['parcel_id'] for p in _eligible(conn, actor['resident_id'], online=False)}:
+            raise BusinessError(409, 'selected_parcel_unavailable')
+        old = conn.execute('SELECT * FROM pickup_intents WHERE resident_id=?', (actor['resident_id'],)).fetchone()
+        step = now // 30
+        if old and old['selected_step'] == step and (old['parcel_id'] != parcel_id or old['used']):
+            raise BusinessError(409, 'pickup_selection_locked')
+        if credential['last_accepted_step'] is not None and step <= credential['last_accepted_step']:
+            raise BusinessError(409, 'totp_step_consumed')
+        conn.execute("UPDATE pickup_authorizations SET state='REVOKED' WHERE resident_id=? AND state='ISSUED'", (actor['resident_id'],))
+        expires = now + 120
+        conn.execute('INSERT INTO pickup_intents VALUES (?,?,?,?,?,0) ON CONFLICT(resident_id) DO UPDATE SET '
+                     'parcel_id=excluded.parcel_id,credential_id=excluded.credential_id,selected_step=excluded.selected_step,'
+                     'expires_at=excluded.expires_at,used=0',
+                     (actor['resident_id'], parcel_id, credential['id'], step, expires))
+        return {'parcel_id': parcel_id, 'expires_at': expires, 'server_time': now}

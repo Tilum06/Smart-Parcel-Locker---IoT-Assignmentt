@@ -55,6 +55,10 @@ function parseStatus(value: unknown): TotpStatus {
 }
 
 const enrollmentErrors: Record<string, string> = {
+  pickup_selection_locked: 'Chờ chu kỳ TOTP tiếp theo trước khi đổi kiện hoặc chọn lại.',
+  totp_step_consumed: 'Mã chu kỳ này đã dùng. Chờ chu kỳ tiếp theo rồi chọn kiện.',
+  totp_not_active: 'Hãy kích hoạt TOTP trước khi chọn kiện nhận.',
+  selected_parcel_unavailable: 'Kiện đã chọn chưa sẵn sàng. Hãy tải lại danh sách.',
   reauthentication_failed: 'Mật khẩu xác nhận không đúng. Vui lòng nhập lại.',
   invalid_setup_session: 'Enrollment thuộc phiên đăng nhập trước. Hãy hủy đăng ký đang chờ rồi đăng ký lại.',
   enrollment_expired: 'Đăng ký đã hết hạn. Vui lòng đăng ký lại.',
@@ -81,7 +85,7 @@ export function createBackendClient(baseUrl: string, transport: Transport, now =
   const origin = backendOrigin(baseUrl);
   // Resident app can confirm an existing pickup, never start an unlock. Kiosk has its own API.
   type Path = '/auth/login' | '/auth/logout' | '/residents' | '/rooms' | '/me/totp'
-    | '/me/totp/enrollments' | `/me/totp/enrollments/${string}/activate` | `/me/totp/${string}/revoke`
+    | '/me/totp/pickup-intent' | '/me/totp/enrollments' | `/me/totp/enrollments/${string}/activate` | `/me/totp/${string}/revoke`
     | '/parcels' | '/transactions' | `/pickups/${string}/confirm`;
   async function request(path: Path, session?: Session, body?: object, requestId?: string) {
     if (requestId && !isCredentialId(requestId)) invalid();
@@ -174,6 +178,13 @@ export function createBackendClient(baseUrl: string, transport: Transport, now =
       const parcels = parseResidentParcels(await request('/parcels', session), residentId);
       const transactions = parseParcelTransactions(await request('/transactions', session), parcels);
       return { parcels, transactions };
+    },
+    async selectPickup(session: Session, parcelId: string) {
+      if (!isCredentialId(parcelId)) invalid();
+      const data = record(await request('/me/totp/pickup-intent', session, { parcel_id: parcelId }));
+      if (data.parcel_id !== parcelId || !timestamp(data.expires_at) || !timestamp(data.server_time)
+        || data.expires_at <= data.server_time) invalid();
+      return { parcel_id: parcelId, expires_at: data.expires_at as number };
     },
     async confirmPickup(session: Session, parcelId: string, requestId: string) {
       if (!isCredentialId(parcelId) || !isCredentialId(requestId)) invalid();
