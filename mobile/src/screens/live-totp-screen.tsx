@@ -63,7 +63,7 @@ function CredentialScreen({ credential }: { credential: TotpEnrollment }) {
       {pending && <Button title="Hủy đăng ký đang chờ bằng mật khẩu" secondary disabled={state.busy || !password} onPress={() => withPassword(credential.cancelPending)} />}
       <Label tone="muted">Secret do backend cấp và được lưu an toàn trên thiết bị. Mật khẩu chỉ dùng xác nhận thao tác, không được lưu.</Label>
     </Card>}
-    <Label tone="muted">Ứng dụng chưa hỗ trợ xác thực tại kiosk hoặc mở tủ thật.</Label>
+    <Label tone="muted">Luồng kiosk hiện tại chưa xác thực bằng TOTP cư dân. Để nhận hàng, dùng session_id và code một lần do kiosk cấp trong màn hình bưu kiện.</Label>
   </Screen>;
 }
 export default function LiveTotpScreen() {

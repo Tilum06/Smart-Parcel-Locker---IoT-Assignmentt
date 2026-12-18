@@ -8,6 +8,7 @@ import { backendOrigin, createBackendClient, type Transport } from '@/auth/backe
 import { createLiveSession } from '@/auth/live-session';
 import { createTokenStore } from '@/auth/token-store';
 import { createTotpEnrollment } from '@/auth/totp-enrollment';
+import { createResidentData } from '@/auth/resident-data';
 import { enrollmentStore } from '@/security/provisioned-secret-store';
 
 const tokenKey = 'smart-parcel.auth.v1.session';
@@ -24,7 +25,8 @@ function configure() {
     const transport: Transport = (url, init) => fetch(url, init);
     const client = createBackendClient(origin, transport);
     return { origin, controller: createLiveSession(client, store, Date.now,
-      (session, profile, invalidate) => createTotpEnrollment(client, enrollmentStore, session, profile, randomUUID, invalidate)), error: '' };
+      (session, profile, invalidate) => createTotpEnrollment(client, enrollmentStore, session, profile, randomUUID, invalidate),
+      (session, profile, invalidate) => createResidentData(client, session, profile, randomUUID, invalidate)), error: '' };
   } catch (error) { return { origin: '', controller: null, error: (error as Error).message }; }
 }
 
@@ -34,6 +36,23 @@ function useSessionStore() {
   const controller = config.controller;
   const [empty] = useState({ busy: false, profile: null, error: '' });
   const live = useSyncExternalStore(controller?.subscribe ?? (() => () => {}), controller?.getSnapshot ?? (() => empty), () => empty);
+  const residentData = mode === 'live' && live.profile ? controller?.getResidentData() ?? null : null;
+
+  useEffect(() => {
+    if (!residentData) return;
+    let pollTimer: ReturnType<typeof setInterval> | undefined;
+    const stop = () => { if (pollTimer !== undefined) clearInterval(pollTimer); pollTimer = undefined; };
+    const change = (active: boolean) => {
+      stop(); residentData.setActive(active);
+      if (active) {
+        void residentData.poll();
+        pollTimer = setInterval(() => { void residentData.poll(); }, 5000);
+      }
+    };
+    change(AppState.currentState === 'active' || AppState.currentState === null);
+    const subscription = AppState.addEventListener('change', (state) => change(state === 'active'));
+    return () => { stop(); residentData.setActive(false); subscription.remove(); };
+  }, [residentData]);
 
   useEffect(() => {
     if (mode !== 'live' || !controller) return;
@@ -46,6 +65,7 @@ function useSessionStore() {
   }, [mode, controller]);
 
   return { mode, origin: config.origin, live, configError: config.error,
+    residentData,
     credential: mode === 'live' && live.profile ? controller?.getCredential() ?? null : null,
     setMode(next: 'demo' | 'live') {
       // Mode selection exists only on the login screen, never during a Live session.

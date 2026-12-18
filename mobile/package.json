@@ -47,7 +47,9 @@
     "test:demo": "node --test scripts/test-demo.mjs",
     "test:totp": "node --test scripts/test-totp.mjs",
     "test:auth": "node --test scripts/test-auth.mjs",
-    "test:enrollment": "node --test scripts/test-enrollment.mjs"
+    "test:enrollment": "node --test scripts/test-enrollment.mjs",
+    "test:resident": "node --test scripts/test-resident-data.mjs",
+    "test": "node --test scripts/test-*.mjs"
   },
   "private": true
 }

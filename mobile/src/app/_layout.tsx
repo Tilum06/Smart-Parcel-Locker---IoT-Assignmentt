@@ -16,8 +16,6 @@ function ResidentNavigator() {
       <Stack.Protected guard={signedIn}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="settings" />
-      </Stack.Protected>
-      <Stack.Protected guard={signedIn && mode === 'demo'}>
         <Stack.Screen name="parcel/[id]" />
         <Stack.Screen name="pickup/[id]" />
       </Stack.Protected>

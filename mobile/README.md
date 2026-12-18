@@ -1,6 +1,6 @@
 # Smart Parcel — Resident Mobile UI
 
-Giao diện cư dân tiếng Việt, Android-first, trên dự án Expo SDK 58 / React Native / Expo Router hiện có. Phase 4B thêm enrollment, activation và hiển thị TOTP riêng của tài khoản trong Live Mode. Demo Mode và TOTP TEST giữ nguyên. Tái sử dụng SecureStore, `expo/fetch` và TOTP engine; thêm `expo-crypto` tương thích SDK 58 bằng `npx expo install` để tạo UUID an toàn cho `X-Request-ID`.
+Resident App MVP tiếng Việt, Android-first, trên dự án Expo SDK 58 / React Native / Expo Router hiện có. Live Mode có đăng nhập, bưu kiện/tủ, lịch sử, thông báo trong ứng dụng, TOTP riêng của cư dân và luồng nhận hàng theo API kiosk hiện tại. Demo Mode và TOTP TEST giữ nguyên. Bản MVP này không thêm dependency, backend API, firmware hay hạ tầng push.
 
 ## Chạy ứng dụng
 
@@ -37,7 +37,29 @@ Sau activation, backend đã tiêu thụ time step đó: app che mã cho tới c
 
 Thử trên Samsung: NOT_ENROLLED → nhập sai mật khẩu → nhập đúng → PENDING → activation → ACTIVE → chờ mã hiện ở chu kỳ tiếp theo → đưa app về nền hơn 30 giây rồi quay lại. Kiểm tra countdown đổi 1 → 30, mã đổi theo chu kỳ, logout rồi login lại đúng tài khoản; thử tài khoản khác và kiểm tra không thấy credential trước. Thử mất mạng ở enrollment/activation rồi dùng **Đồng bộ / Khôi phục đăng ký**. Các bài test tự động dùng backend/SecureStore giả; chưa xác minh Live Mode trên thiết bị với HTTPS backend thật.
 
-Chưa tích hợp bưu kiện/thông báo Live, kiosk verification hoặc pickup/unlock. TOTP TEST chỉ dùng trong các route demo; route chi tiết/pickup bị khóa khi ở Live Mode, route `/totp` chỉ mở cho phiên Live.
+Chi tiết/pickup tự chọn giao diện Demo hoặc Live theo phiên. Route `/totp` chỉ mở cho Live; không dùng secret TEST làm credential Live.
+
+## Bưu kiện, thông báo và nhận hàng MVP
+
+- Dùng `GET /api/v1/parcels` và `GET /api/v1/transactions` với bearer cư dân hiện tại. Backend lọc ownership; app kiểm tra lại resident ID và bỏ giao dịch không có trong danh sách bưu kiện của mình. Không gửi account/resident ID do người dùng nhập lên server. Vị trí L01/L02 lấy từ giao dịch, không suy đoán hoặc dùng địa chỉ demo.
+- Trang chủ hiển thị phòng, số kiện trong tủ, L01/L02 và các kiện đang theo dõi. Tab Bưu kiện có tìm mã, lọc tủ và chi tiết. API chưa có carrier/tracking/description; app chỉ hiển thị dữ liệu thực hiện có: mã bưu kiện, cỡ, tủ, trạng thái và thời gian.
+- Lịch sử chỉ nhận bưu kiện `COMPLETED` có giao dịch `PICKUP` mới nhất `COMPLETED`, `confirmed=1`, `active=0`. Thời gian đóng cửa lấy từ `transactions.closed_at`; nếu thiếu thì ghi rõ thời gian bắt đầu phiên nhận. Snapshot chưa đồng bộ hoặc lỗi thiết bị không được tự coi là đã nhận.
+- Polling mỗi **5 giây khi app active**, dừng khi về nền, đọc ngay khi mở lại. Các lượt đọc trùng nhau dùng chung request đang chạy. Thông báo được tạo khi lần đầu thấy bưu kiện `STORED/PICKUP_PENDING` và giao dịch deposit hoàn tất. Khi mới đăng nhập, các kiện đang ở tủ cũng xuất hiện như thông báo chưa đọc. Không lặp lại thông báo sau mỗi poll; hỗ trợ đánh dấu đã đọc và badge tab.
+- Thông báo/read flags chỉ ở bộ nhớ phiên. Logout hoặc đổi tài khoản xóa dữ liệu, badge và mã kiosk đang retry; không có Firebase/push hay polling khi app đóng. Lỗi kết nối giữ dữ liệu lần đồng bộ trước kèm cảnh báo; có nút tải lại và kéo xuống để refresh.
+
+**Luồng nhận hàng hiện tại:**
+
+1. Người gửi hoàn tất deposit bằng luồng backend/thiết bị có sẵn. Bưu kiện cư dân chuyển `STORED`; app tự tải và báo hàng đến.
+2. Tại kiosk/operator hiện có, cấp phiên qua `POST /api/v1/kiosk-sessions` cho đúng parcel. API này chỉ dành cho KIOSK/ADMIN; app cư dân không tự tạo phiên. Kiosk phải cung cấp `session_id` và `code` cho cư dân trong hạn **30 giây**, một lần, tối đa 5 lần sai theo backend.
+3. Trong app: Bưu kiện → Chi tiết → **Nhận tại tủ**, nhập hai giá trị đó rồi gửi `POST /api/v1/pickups/{parcel_id}` với `X-Request-ID`. Backend kiểm tra bearer, ownership, phiên kiosk, replay/expiry, tủ online/occupied và tạo pickup/UNLOCK intent đúng giao thức cũ. Không có endpoint unlock trực tiếp trong app.
+4. Sau khi thực sự lấy hàng và đóng cửa, cư dân chọn **Tôi đã lấy hàng và đóng cửa**, xác nhận lại để gọi `POST /api/v1/pickups/{parcel_id}/confirm`. HTTP 200 chỉ ghi nhận thao tác; app không sửa parcel thành `COMPLETED` dựa vào response này.
+5. Chờ backend kiểm chứng cửa OPEN→CLOSED, CLOSED còn mới và LOCK_APPLIED đúng transaction/command theo lifecycle hiện tại. App tải lại GETs; chỉ khi trạng thái backend hoàn tất mới chuyển sang lịch sử. Khi offline/EXCEPTION/thiếu bằng chứng, vẫn hiển thị đang chờ hoặc cần hỗ trợ. Không tạo sự kiện thiết bị giả hay bỏ qua kiểm tra.
+
+Nếu response bị mất, app giữ request ID/payload kiosk trong bộ nhớ để **thử lại đúng yêu cầu**; trước retry luôn đọc trạng thái để tránh khởi tạo lần nữa nếu server đã nhận. Xác nhận pickup dùng ID riêng theo giao dịch. Không lưu code kiosk vào disk/log; bỏ cache khi backend đã sang bước nhận hàng hoặc logout. Sau restart, đọc trạng thái backend trước, chỉ xin phiên kiosk mới nếu bưu kiện vẫn `STORED`.
+
+**Giới hạn tích hợp:** backend hiện chưa có endpoint xác thực pickup bằng room_code + resident TOTP. Màn hình TOTP/enrollment vẫn hoạt động, nhưng mã sáu chữ số không thay thế `code` kiosk hiện tại. MVP dùng đúng protocol cũ; không đổi firmware/kiosk trong tác vụ này. Gateway/thiết bị hiện có phải chuyển bằng chứng thật về backend để Live pickup hoàn tất. Chưa xác minh end-to-end trên Samsung + HTTPS backend + tủ thật.
+
+Checklist nhanh: login cư dân → deposit vào L01/L02 bằng hệ thống hiện có → chờ tối đa một chu kỳ poll → xem badge/thông báo → lọc/chi tiết bưu kiện → lấy phiên kiosk mới → yêu cầu pickup → lấy hàng/đóng cửa → xác nhận → kiểm tra vẫn chờ khi chưa có LOCK_APPLIED → lịch sử chỉ hiện sau khi backend hoàn tất. Thử tắt mạng, đưa app về nền rồi mở lại, hết phiên login, logout và chuyển sang Demo để kiểm tra phân tách dữ liệu.
 
 ## Phạm vi Demo Mode
 
@@ -63,6 +85,8 @@ Chưa tích hợp bưu kiện/thông báo Live, kiosk verification hoặc pickup
 | `src/state/demo-context.tsx` | Phiên demo, bưu kiện, thông báo và tùy chọn trong bộ nhớ |
 | `src/state/session-context.tsx` | Chọn Demo/Live, adapter SecureStore, vòng đời app và phiên Live |
 | `src/auth/` | Client HTTPS, token store, vòng đời phiên Live có thể kiểm thử độc lập |
+| `src/auth/resident-data.ts`, `src/logic/resident-parcels.ts` | Dữ liệu bưu kiện/giao dịch, polling, thông báo, retry và pickup không optimistic |
+| `src/screens/live-parcels-panel.tsx`, `src/screens/live-parcel-screen.tsx` | Dashboard/danh sách/lịch sử/thông báo, chi tiết và nhận hàng Live |
 | `src/auth/totp-enrollment.ts` | Enrollment/activation, retry theo phiên, xác nhận lưu secret và chặn chu kỳ đã dùng |
 | `src/security/enrollment-store.ts` | Namespace theo backend/tài khoản/credential, nhật ký khôi phục trong SecureStore |
 | `src/screens/live-totp-screen.tsx`, `src/app/totp.tsx` | Màn hình Live TOTP và route được bảo vệ |
@@ -76,6 +100,7 @@ Chưa tích hợp bưu kiện/thông báo Live, kiosk verification hoặc pickup
 | `scripts/test-demo.mjs`, `scripts/test-totp.mjs` | Kiểm thử demo, RFC vectors, thời gian, Base32 và hợp đồng lưu secret |
 | `scripts/test-auth.mjs` | Mock auth, hết hạn, phân tách mode/origin, lỗi và lưu token |
 | `scripts/test-enrollment.mjs` | Enrollment/activation, lỗi, restart, retry, ownership và chu kỳ đã dùng |
+| `scripts/test-resident-data.mjs` | Mock Live parcels/polling/history/pickup, replay-safe retry, ownership và Demo isolation |
 
 Route và tab hướng dẫn Expo ban đầu được thay bằng luồng cư dân. Các component mẫu khác được giữ lại.
 
@@ -88,6 +113,9 @@ npm run test:demo
 npm run test:totp
 npm run test:auth
 npm run test:enrollment
+npm run test:resident
+# Hoặc chạy toàn bộ mobile tests:
+npm test
 ```
 
 Đóng gói Android JS bundle (không phải APK):
@@ -126,4 +154,4 @@ Secret đã lưu không được tự động coi là phiên đăng nhập hợp
 - [RFC 6238 và Appendix B](https://www.rfc-editor.org/rfc/rfc6238.html#appendix-B)
 - [noble-hashes HMAC](https://github.com/paulmillr/noble-hashes#hmac)
 
-Phase 4B tích hợp credential TOTP cư dân. Luồng nhận hàng thật chưa được bật.
+Resident App MVP hoàn tất trong phạm vi các API hiện có; pickup bằng resident TOTP chưa được backend/kiosk hỗ trợ.

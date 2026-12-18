@@ -258,7 +258,8 @@ test('Demo lifecycle stays local and does not read SecureStore or call Live tran
 test('route and native adapter integration enforce mode guards and secure network/storage configuration', () => {
   const read = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
   const root = read('app/_layout.tsx');
-  assert.match(root, /guard=\{signedIn && mode === 'demo'\}/);
+  assert.match(root, /guard=\{signedIn\}/);
+  assert.match(read('components/resident/mode-screen.tsx'), /mode === 'demo' \? <DemoScreen \/> : <LiveParcelScreen/);
   assert.match(read('components/resident/mode-screen.tsx'), /mode === 'demo' \? <DemoScreen \/> : <LiveScreen/);
   const provider = read('state/session-context.tsx');
   assert.match(provider, /if \(mode !== 'live' \|\| !controller\) return/);

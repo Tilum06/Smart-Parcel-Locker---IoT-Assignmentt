@@ -1,3 +1,5 @@
+import { parseParcelTransactions, parseResidentParcels } from '../logic/resident-parcels.ts';
+
 /** The configured HTTPS origin is the sole trust boundary for Live requests. */
 export function backendOrigin(value: string | undefined): string {
   if (!value?.trim()) throw new Error('Chưa cấu hình EXPO_PUBLIC_BACKEND_URL.');
@@ -65,12 +67,22 @@ const enrollmentErrors: Record<string, string> = {
   rate_limited: 'Thao tác quá nhiều lần. Vui lòng chờ rồi thử lại.',
   totp_service_unavailable: 'Dịch vụ TOTP chưa sẵn sàng. Vui lòng liên hệ quản trị viên.',
 };
+const pickupErrors: Record<string, string> = {
+  invalid_kiosk_session: 'Phiên kiosk đã hết hạn, đã dùng hoặc không khớp bưu kiện. Hãy lấy phiên mới tại kiosk.',
+  invalid_kiosk_code: 'Mã phiên kiosk không đúng. Kiểm tra mã do kiosk cấp.',
+  not_parcel_owner: 'Bưu kiện không thuộc tài khoản của bạn.',
+  parcel_not_found: 'Không tìm thấy bưu kiện.',
+  locker_unavailable: 'Tủ chưa sẵn sàng hoặc đang mất kết nối. Vui lòng thử lại tại kiosk.',
+  invalid_state_transition: 'Trạng thái nhận hàng đã thay đổi. Hãy tải lại thông tin.',
+  request_id_payload_conflict: 'Yêu cầu retry không khớp. Hãy đồng bộ trạng thái trước khi thử lại.',
+};
 
 export function createBackendClient(baseUrl: string, transport: Transport, now = Date.now) {
   const origin = backendOrigin(baseUrl);
-  // Closed set: no client-supplied hosts, pickup or unlock APIs.
+  // Fixed trusted origin; pickup is authorized only through the existing kiosk-session API.
   type Path = '/auth/login' | '/auth/logout' | '/residents' | '/rooms' | '/me/totp'
-    | '/me/totp/enrollments' | `/me/totp/enrollments/${string}/activate` | `/me/totp/${string}/revoke`;
+    | '/me/totp/enrollments' | `/me/totp/enrollments/${string}/activate` | `/me/totp/${string}/revoke`
+    | '/parcels' | '/transactions' | `/pickups/${string}` | `/pickups/${string}/confirm`;
   async function request(path: Path, session?: Session, body?: object, requestId?: string) {
     if (requestId && !isCredentialId(requestId)) invalid();
     if (session && session.origin !== origin) throw new Error('Phiên đăng nhập thuộc backend khác.');
@@ -79,7 +91,7 @@ export function createBackendClient(baseUrl: string, transport: Transport, now =
     const timeout = setTimeout(() => controller.abort(), 15_000);
     try {
       const response = await transport(`${origin}/api/v1${path}`, {
-        method: body || path === '/auth/logout' ? 'POST' : 'GET',
+        method: body || path === '/auth/logout' || path.startsWith('/pickups/') ? 'POST' : 'GET',
         headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}),
           ...(session ? { Authorization: `Bearer ${session.token}` } : {}), ...(requestId ? { 'X-Request-ID': requestId } : {}) },
         body: body ? JSON.stringify(body) : undefined,
@@ -93,6 +105,11 @@ export function createBackendClient(baseUrl: string, transport: Transport, now =
         let detail = '';
         try { const data = record(await response.json()); if (typeof data.detail === 'string' && Object.hasOwn(enrollmentErrors, data.detail)) detail = data.detail; } catch { /* Redact unknown error bodies. */ }
         if (detail) throw new ApiError(response.status, enrollmentErrors[detail], detail);
+      }
+      if (response.status >= 400 && path.startsWith('/pickups/')) {
+        let detail = '';
+        try { const data = record(await response.json()); if (typeof data.detail === 'string' && Object.hasOwn(pickupErrors, data.detail)) detail = data.detail; } catch { /* Never surface arbitrary backend input/error bodies. */ }
+        if (detail) throw new ApiError(response.status, pickupErrors[detail], detail);
       }
       if (response.status === 403) throw new ApiError(403, 'Chỉ tài khoản cư dân được sử dụng Live Mode.', 'role_forbidden');
       if (response.status === 426) throw new ApiError(426, 'Backend yêu cầu HTTPS. Kiểm tra cấu hình TLS/proxy.');
@@ -153,5 +170,20 @@ export function createBackendClient(baseUrl: string, transport: Transport, now =
       return status;
     },
     async logout(session: Session) { await request('/auth/logout', session); },
+    async residentParcels(session: Session, residentId: number) {
+      const parcels = parseResidentParcels(await request('/parcels', session), residentId);
+      const transactions = parseParcelTransactions(await request('/transactions', session), parcels);
+      return { parcels, transactions };
+    },
+    async requestPickup(session: Session, parcelId: string, input: { session_id: string; code: string }, requestId: string) {
+      if (!isCredentialId(parcelId) || !isCredentialId(input.session_id) || !input.code || input.code.length > 128 || !isCredentialId(requestId)) invalid();
+      const data = record(await request(`/pickups/${parcelId}`, session, input, requestId));
+      if (data.parcel_id !== parcelId || !isCredentialId(data.transaction_id) || data.status !== 'PICKUP_PENDING') invalid();
+    },
+    async confirmPickup(session: Session, parcelId: string, requestId: string) {
+      if (!isCredentialId(parcelId) || !isCredentialId(requestId)) invalid();
+      // A successful confirmation response does NOT prove physical collection.
+      await request(`/pickups/${parcelId}/confirm`, session, undefined, requestId);
+    },
   };
 }

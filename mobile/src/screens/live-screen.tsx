@@ -1,11 +1,13 @@
 import { router } from 'expo-router';
 import { useState, useSyncExternalStore } from 'react';
 
-import { Button, Card, EmptyState, Label, Screen } from '@/components/resident/ui';
+import { Button, Card, Label, Screen } from '@/components/resident/ui';
 import { palette } from '@/constants/resident-theme';
 import { useSession } from '@/state/session-context';
 import type { TotpEnrollment } from '@/auth/totp-enrollment';
 import { totpStateLabels } from '@/screens/live-totp-screen';
+import { LiveDataFeedback, LiveParcelsPanel } from '@/screens/live-parcels-panel';
+import { useResidentData } from '@/hooks/use-resident-data';
 
 function TotpSummary({ credential }: { credential: TotpEnrollment }) {
   const state = useSyncExternalStore(credential.subscribe, credential.getSnapshot);
@@ -16,18 +18,22 @@ function TotpSummary({ credential }: { credential: TotpEnrollment }) {
 export default function LiveScreen({ page = 'home' }: { page?: 'home' | 'parcels' | 'notifications' | 'history' | 'profile' | 'settings' }) {
   const { live, origin, logout, refresh, credential } = useSession();
   const [refreshing, setRefreshing] = useState(false);
+  const data = useResidentData();
   const profile = live.profile;
   const titles = { home: 'Trang chủ', parcels: 'Bưu kiện', notifications: 'Thông báo', history: 'Lịch sử', profile: 'Cá nhân', settings: 'Cài đặt' };
   const connected = page === 'home' || page === 'profile' || page === 'settings';
-  return <Screen title={titles[page]} subtitle="TÀI KHOẢN CƯ DÂN" back={page === 'settings'}>
+  const showParcels = page === 'home' || !connected;
+  const refreshAll = () => { setRefreshing(true); void Promise.all([refresh(), data.controller?.refresh()]).finally(() => setRefreshing(false)); };
+  return <Screen title={titles[page]} subtitle="TÀI KHOẢN CƯ DÂN" back={page === 'settings'} refreshing={refreshing || data.refreshing} onRefresh={refreshAll}>
     {!!live.error && <Card><Label accessibilityLiveRegion="polite" style={{ color: palette.danger }}>{live.error}</Label></Card>}
+    {connected && profile && <Card><Label tone="title">Xin chào, {profile.resident.username}</Label><Label>Căn hộ {profile.room.room_code}</Label><Label tone="muted">Số điện thoại: {profile.resident.phone}</Label><Label tone="muted">Quyền sử dụng: Cư dân</Label></Card>}
+    {showParcels && <><LiveDataFeedback /><LiveParcelsPanel page={page as 'home' | 'parcels' | 'history' | 'notifications'} /></>}
     {connected && profile ? <>
-      <Card><Label tone="title">Xin chào, {profile.resident.username}</Label><Label>Căn hộ {profile.room.room_code}</Label><Label tone="muted">Số điện thoại: {profile.resident.phone}</Label><Label tone="muted">Quyền sử dụng: Cư dân</Label></Card>
       {credential && <TotpSummary credential={credential} />}
-      <Card><Label tone="title">Kết nối an toàn</Label><Label selectable>{origin}</Label><Label tone="muted">Phiên được lưu bằng SecureStore trên thiết bị. Chưa hỗ trợ nhận hàng hoặc mở tủ trong Live Mode.</Label></Card>
-      <Button title={refreshing ? 'Đang làm mới…' : 'Làm mới thông tin'} disabled={refreshing} secondary icon="refresh" onPress={() => { setRefreshing(true); void Promise.resolve(refresh()).finally(() => setRefreshing(false)); }} />
+      <Card><Label tone="title">Kết nối an toàn</Label><Label selectable>{origin}</Label><Label tone="muted">Nhận hàng qua phiên do kiosk cấp. Ứng dụng chỉ báo hoàn tất sau khi backend xác minh trạng thái tủ.</Label></Card>
       {page === 'profile' && <Button title="Cài đặt ứng dụng" secondary icon="settings" onPress={() => router.push('/settings')} />}
       <Button title="Đăng xuất Live Mode" icon="logout" onPress={() => { void logout(); }} />
-    </> : <EmptyState title="Chưa tích hợp dữ liệu Live" body="Mục này sẽ có dữ liệu backend trong giai đoạn tiếp theo. Bạn có thể quản lý TOTP tại Trang chủ hoặc Cá nhân." />}
+    </> : null}
+    <Button title={refreshing || data.refreshing ? 'Đang làm mới…' : 'Làm mới thông tin'} disabled={refreshing || data.refreshing || data.actionBusy} secondary icon="refresh" onPress={refreshAll} />
   </Screen>;
 }

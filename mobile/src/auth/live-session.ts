@@ -1,6 +1,7 @@
 import { ApiError, type createBackendClient, type LiveProfile, type Session } from './backend-client.ts';
 import type { createTokenStore } from './token-store.ts';
 import type { TotpEnrollment } from './totp-enrollment.ts';
+import type { ResidentData } from './resident-data.ts';
 
 export type LiveState = { busy: boolean; profile: LiveProfile | null; error: string };
 type Client = ReturnType<typeof createBackendClient>;
@@ -8,12 +9,14 @@ type Store = ReturnType<typeof createTokenStore>;
 
 /** All persistence mutations are serialized; late requests cannot resurrect logout. */
 export function createLiveSession(client: Client, store: Store, now = Date.now,
-  credentialFactory?: (session: Session, profile: LiveProfile, invalidate: () => void) => TotpEnrollment) {
+  credentialFactory?: (session: Session, profile: LiveProfile, invalidate: () => void) => TotpEnrollment,
+  residentFactory?: (session: Session, profile: LiveProfile, invalidate: () => void) => ResidentData) {
   let state: LiveState = { busy: false, profile: null, error: '' };
   let session: Session | null = null;
   let generation = 0;
   let credential: TotpEnrollment | null = null;
-  function stopCredential() { credential?.stop(); credential = null; }
+  let residentData: ResidentData | null = null;
+  function stopCredential() { credential?.stop(); credential = null; residentData?.stop(); residentData = null; }
   let queue = Promise.resolve();
   const listeners = new Set<() => void>();
   const update = (next: LiveState) => { state = next; listeners.forEach((listener) => listener()); };
@@ -46,13 +49,15 @@ export function createLiveSession(client: Client, store: Store, now = Date.now,
         await store.save(candidate);
         if (ticket !== generation) { await store.clear(); await client.logout(candidate).catch(() => {}); return; }
         session = candidate;
-        credential = credentialFactory?.(candidate, profile, () => {
+        const invalidate = () => {
           if (ticket !== generation) return;
           const invalidTicket = ++generation;
           stopCredential(); session = null;
           update({ busy: false, profile: null, error: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' });
           void enqueue(() => forget('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', invalidTicket));
-        }) ?? null;
+        };
+        credential = credentialFactory?.(candidate, profile, invalidate) ?? null;
+        residentData = residentFactory?.(candidate, profile, invalidate) ?? null;
         update({ busy: false, profile, error: '' });
         await credential?.initialize();
       } catch (error) {
@@ -65,6 +70,7 @@ export function createLiveSession(client: Client, store: Store, now = Date.now,
   return {
     getSnapshot: () => state,
     getCredential: () => credential,
+    getResidentData: () => residentData,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     login(username: string, password: string) { return establish(() => client.login(username, password)); },
     restore() { return establish(() => store.load(client.origin, now())); },
