@@ -1,0 +1,2 @@
+# Optional USB transport only; backend dependencies remain unchanged.
+pyserial==3.5
