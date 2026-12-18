@@ -79,10 +79,10 @@ const pickupErrors: Record<string, string> = {
 
 export function createBackendClient(baseUrl: string, transport: Transport, now = Date.now) {
   const origin = backendOrigin(baseUrl);
-  // Fixed trusted origin; pickup is authorized only through the existing kiosk-session API.
+  // Resident app can confirm an existing pickup, never start an unlock. Kiosk has its own API.
   type Path = '/auth/login' | '/auth/logout' | '/residents' | '/rooms' | '/me/totp'
     | '/me/totp/enrollments' | `/me/totp/enrollments/${string}/activate` | `/me/totp/${string}/revoke`
-    | '/parcels' | '/transactions' | `/pickups/${string}` | `/pickups/${string}/confirm`;
+    | '/parcels' | '/transactions' | `/pickups/${string}/confirm`;
   async function request(path: Path, session?: Session, body?: object, requestId?: string) {
     if (requestId && !isCredentialId(requestId)) invalid();
     if (session && session.origin !== origin) throw new Error('Phiên đăng nhập thuộc backend khác.');
@@ -174,11 +174,6 @@ export function createBackendClient(baseUrl: string, transport: Transport, now =
       const parcels = parseResidentParcels(await request('/parcels', session), residentId);
       const transactions = parseParcelTransactions(await request('/transactions', session), parcels);
       return { parcels, transactions };
-    },
-    async requestPickup(session: Session, parcelId: string, input: { session_id: string; code: string }, requestId: string) {
-      if (!isCredentialId(parcelId) || !isCredentialId(input.session_id) || !input.code || input.code.length > 128 || !isCredentialId(requestId)) invalid();
-      const data = record(await request(`/pickups/${parcelId}`, session, input, requestId));
-      if (data.parcel_id !== parcelId || !isCredentialId(data.transaction_id) || data.status !== 'PICKUP_PENDING') invalid();
     },
     async confirmPickup(session: Session, parcelId: string, requestId: string) {
       if (!isCredentialId(parcelId) || !isCredentialId(requestId)) invalid();

@@ -1,6 +1,6 @@
 # Smart Parcel — Resident Mobile UI
 
-Resident App MVP tiếng Việt, Android-first, trên dự án Expo SDK 58 / React Native / Expo Router hiện có. Live Mode có đăng nhập, bưu kiện/tủ, lịch sử, thông báo trong ứng dụng, TOTP riêng của cư dân và luồng nhận hàng theo API kiosk hiện tại. Demo Mode và TOTP TEST giữ nguyên. Bản MVP này không thêm dependency, backend API, firmware hay hạ tầng push.
+Resident App MVP tiếng Việt, Android-first, trên dự án Expo SDK 58 / React Native / Expo Router hiện có. Live Mode có đăng nhập, bưu kiện/tủ, lịch sử, thông báo trong ứng dụng, TOTP riêng của cư dân và luồng nhận hàng bằng room + TOTP tại kiosk. Demo Mode và TOTP TEST giữ nguyên. Không thêm dependency hoặc hạ tầng push; backend bổ sung API kiosk, firmware vẫn cần tích hợp.
 
 ## Chạy ứng dụng
 
@@ -45,21 +45,19 @@ Chi tiết/pickup tự chọn giao diện Demo hoặc Live theo phiên. Route `/
 - Trang chủ hiển thị phòng, số kiện trong tủ, L01/L02 và các kiện đang theo dõi. Tab Bưu kiện có tìm mã, lọc tủ và chi tiết. API chưa có carrier/tracking/description; app chỉ hiển thị dữ liệu thực hiện có: mã bưu kiện, cỡ, tủ, trạng thái và thời gian.
 - Lịch sử chỉ nhận bưu kiện `COMPLETED` có giao dịch `PICKUP` mới nhất `COMPLETED`, `confirmed=1`, `active=0`. Thời gian đóng cửa lấy từ `transactions.closed_at`; nếu thiếu thì ghi rõ thời gian bắt đầu phiên nhận. Snapshot chưa đồng bộ hoặc lỗi thiết bị không được tự coi là đã nhận.
 - Polling mỗi **5 giây khi app active**, dừng khi về nền, đọc ngay khi mở lại. Các lượt đọc trùng nhau dùng chung request đang chạy. Thông báo được tạo khi lần đầu thấy bưu kiện `STORED/PICKUP_PENDING` và giao dịch deposit hoàn tất. Khi mới đăng nhập, các kiện đang ở tủ cũng xuất hiện như thông báo chưa đọc. Không lặp lại thông báo sau mỗi poll; hỗ trợ đánh dấu đã đọc và badge tab.
-- Thông báo/read flags chỉ ở bộ nhớ phiên. Logout hoặc đổi tài khoản xóa dữ liệu, badge và mã kiosk đang retry; không có Firebase/push hay polling khi app đóng. Lỗi kết nối giữ dữ liệu lần đồng bộ trước kèm cảnh báo; có nút tải lại và kéo xuống để refresh.
+- Thông báo/read flags chỉ ở bộ nhớ phiên. Logout hoặc đổi tài khoản xóa dữ liệu và badge; không có Firebase/push hay polling khi app đóng. Lỗi kết nối giữ dữ liệu lần đồng bộ trước kèm cảnh báo; có nút tải lại và kéo xuống để refresh.
 
-**Luồng nhận hàng hiện tại:**
+**Luồng nhận hàng bằng TOTP tại kiosk:**
 
-1. Người gửi hoàn tất deposit bằng luồng backend/thiết bị có sẵn. Bưu kiện cư dân chuyển `STORED`; app tự tải và báo hàng đến.
-2. Tại kiosk/operator hiện có, cấp phiên qua `POST /api/v1/kiosk-sessions` cho đúng parcel. API này chỉ dành cho KIOSK/ADMIN; app cư dân không tự tạo phiên. Kiosk phải cung cấp `session_id` và `code` cho cư dân trong hạn **30 giây**, một lần, tối đa 5 lần sai theo backend.
-3. Trong app: Bưu kiện → Chi tiết → **Nhận tại tủ**, nhập hai giá trị đó rồi gửi `POST /api/v1/pickups/{parcel_id}` với `X-Request-ID`. Backend kiểm tra bearer, ownership, phiên kiosk, replay/expiry, tủ online/occupied và tạo pickup/UNLOCK intent đúng giao thức cũ. Không có endpoint unlock trực tiếp trong app.
-4. Sau khi thực sự lấy hàng và đóng cửa, cư dân chọn **Tôi đã lấy hàng và đóng cửa**, xác nhận lại để gọi `POST /api/v1/pickups/{parcel_id}/confirm`. HTTP 200 chỉ ghi nhận thao tác; app không sửa parcel thành `COMPLETED` dựa vào response này.
-5. Chờ backend kiểm chứng cửa OPEN→CLOSED, CLOSED còn mới và LOCK_APPLIED đúng transaction/command theo lifecycle hiện tại. App tải lại GETs; chỉ khi trạng thái backend hoàn tất mới chuyển sang lịch sử. Khi offline/EXCEPTION/thiếu bằng chứng, vẫn hiển thị đang chờ hoặc cần hỗ trợ. Không tạo sự kiện thiết bị giả hay bỏ qua kiểm tra.
+1. Người gửi hoàn tất deposit bằng luồng backend/thiết bị có sẵn. Bưu kiện cư dân chuyển STORED; app tự tải và báo hàng đến.
+2. Cư dân đến kiosk, nhập room code rồi đọc TOTP sáu chữ số từ app để nhập lên keypad. Kiosk gọi `POST /api/v1/kiosk/totp/verify` với bearer KIOSK riêng và request UUID. App không chứa credential KIOSK.
+3. Backend xác minh TOTP account-specific, replay và room; trả grant 60 giây cùng danh sách kiện của đúng cư dân. Nếu có nhiều kiện, chọn một kiện trên kiosk rồi gọi `POST /api/v1/kiosk/pickups`. Chỉ kiosk được bắt đầu UNLOCK intent.
+4. App không có form mã kiosk, call bắt đầu pickup hoặc nút mở tủ từ xa. Màn hình nhận hàng chỉ hướng dẫn tới kiosk, hiển thị TOTP và tự đọc trạng thái. Luồng legacy backend vẫn giữ cho client cũ.
+5. Sau khi lấy hàng và đóng cửa, cư dân xác nhận trên kiosk (API mới) hoặc app (API confirm cũ của đúng chủ). Confirmation không tự đặt COMPLETED. Backend vẫn cần OPEN→CLOSED, CLOSED mới và LOCK_APPLIED đúng giao dịch. Lịch sử app chỉ hiện sau GET backend xác nhận hoàn tất.
 
-Nếu response bị mất, app giữ request ID/payload kiosk trong bộ nhớ để **thử lại đúng yêu cầu**; trước retry luôn đọc trạng thái để tránh khởi tạo lần nữa nếu server đã nhận. Xác nhận pickup dùng ID riêng theo giao dịch. Không lưu code kiosk vào disk/log; bỏ cache khi backend đã sang bước nhận hàng hoặc logout. Sau restart, đọc trạng thái backend trước, chỉ xin phiên kiosk mới nếu bưu kiện vẫn `STORED`.
+Contract kiosk, retry, expiry và simulator CLI nằm ở [backend README](../backend/README.md#kiosk-totp-pickup-mvp). Firmware keypad/LCD và gateway vẫn cần nối các endpoint mới qua HTTPS và pipeline thiết bị hiện có; không có kiểm thử vật lý Samsung + ESP32 trong thay đổi này.
 
-**Giới hạn tích hợp:** backend hiện chưa có endpoint xác thực pickup bằng room_code + resident TOTP. Màn hình TOTP/enrollment vẫn hoạt động, nhưng mã sáu chữ số không thay thế `code` kiosk hiện tại. MVP dùng đúng protocol cũ; không đổi firmware/kiosk trong tác vụ này. Gateway/thiết bị hiện có phải chuyển bằng chứng thật về backend để Live pickup hoàn tất. Chưa xác minh end-to-end trên Samsung + HTTPS backend + tủ thật.
-
-Checklist nhanh: login cư dân → deposit vào L01/L02 bằng hệ thống hiện có → chờ tối đa một chu kỳ poll → xem badge/thông báo → lọc/chi tiết bưu kiện → lấy phiên kiosk mới → yêu cầu pickup → lấy hàng/đóng cửa → xác nhận → kiểm tra vẫn chờ khi chưa có LOCK_APPLIED → lịch sử chỉ hiện sau khi backend hoàn tất. Thử tắt mạng, đưa app về nền rồi mở lại, hết phiên login, logout và chuyển sang Demo để kiểm tra phân tách dữ liệu.
+Checklist nhanh: login cư dân → deposit vào L01/L02 bằng hệ thống hiện có → chờ tối đa một chu kỳ poll → xem badge/thông báo → lọc/chi tiết bưu kiện → nhập room + TOTP tại kiosk → chọn một kiện → lấy hàng/đóng cửa → xác nhận → kiểm tra vẫn chờ khi chưa có LOCK_APPLIED → lịch sử chỉ hiện sau khi backend hoàn tất. Thử tắt mạng, đưa app về nền rồi mở lại, hết phiên login, logout và chuyển sang Demo để kiểm tra phân tách dữ liệu.
 
 ## Phạm vi Demo Mode
 
@@ -154,4 +152,4 @@ Secret đã lưu không được tự động coi là phiên đăng nhập hợp
 - [RFC 6238 và Appendix B](https://www.rfc-editor.org/rfc/rfc6238.html#appendix-B)
 - [noble-hashes HMAC](https://github.com/paulmillr/noble-hashes#hmac)
 
-Resident App MVP hoàn tất trong phạm vi các API hiện có; pickup bằng resident TOTP chưa được backend/kiosk hỗ trợ.
+Resident App hiển thị TOTP cho API kiosk mới; không khởi tạo mở tủ từ xa. ESP32 cần tích hợp theo backend README.

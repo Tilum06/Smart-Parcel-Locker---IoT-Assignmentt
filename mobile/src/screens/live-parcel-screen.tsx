@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { AppState, TextInput } from 'react-native';
+import { AppState } from 'react-native';
 
 import { liveParcelLabel, parcelDate } from '@/components/resident/live-parcel-card';
 import { Button, Card, EmptyState, Label, Screen } from '@/components/resident/ui';
@@ -11,11 +11,9 @@ import { LiveDataFeedback } from '@/screens/live-parcels-panel';
 
 function ParcelSession({ id, pickup }: { id: string; pickup: boolean }) {
   const data = useResidentData();
-  const [sessionId, setSessionId] = useState('');
-  const [code, setCode] = useState('');
   const [confirm, setConfirm] = useState(false);
   useEffect(() => {
-    const listener = AppState.addEventListener('change', (state) => { if (state !== 'active') { setCode(''); setConfirm(false); } });
+    const listener = AppState.addEventListener('change', (state) => { if (state !== 'active') setConfirm(false); });
     return () => listener.remove();
   }, []);
   const parcel = data.parcels.find((item) => item.id === id);
@@ -23,7 +21,6 @@ function ParcelSession({ id, pickup }: { id: string; pickup: boolean }) {
   const tx = parcel ? latestTransaction(data.transactions, parcel.id, 'PICKUP') : undefined;
   const deposit = parcel ? latestTransaction(data.transactions, parcel.id, 'DEPOSIT') : undefined;
   const completed = parcel ? pickupCompleted(parcel, data.transactions) : false;
-  const input = { minHeight: 52, borderWidth: 1, borderColor: c.border, borderRadius: 14, paddingHorizontal: 16, color: c.ink, backgroundColor: c.background, fontSize: 15 };
   return <Screen title={pickup ? 'Nhận bưu kiện' : 'Chi tiết bưu kiện'} subtitle={id} back refreshing={data.refreshing} onRefresh={() => { void data.controller?.refresh(); }}>
     <LiveDataFeedback />
     {data.loaded && !parcel && <EmptyState title="Không tìm thấy bưu kiện" body="Bưu kiện không thuộc danh sách của tài khoản hiện tại. Hãy tải lại danh sách." />}
@@ -33,14 +30,10 @@ function ParcelSession({ id, pickup }: { id: string; pickup: boolean }) {
         {tx && <Label tone="muted">Nhận hàng: {completed ? 'Backend đã xác nhận hoàn tất' : tx.status === 'EXCEPTION' ? 'Cần hỗ trợ tại tủ' : tx.confirmed ? 'Đã gửi xác nhận · chờ tủ hoàn tất' : 'Đang chờ bạn lấy hàng và đóng cửa'}</Label>}
         {tx?.closed_at !== null && tx?.closed_at !== undefined && <Label tone="muted">Đóng cửa: {parcelDate(tx.closed_at)}</Label>}
       </Card>
-      {!pickup && parcel.status === 'STORED' && <Button title="Nhận tại tủ" icon="key" onPress={() => router.push({ pathname: '/pickup/[id]', params: { id: parcel.id } })} />}
+      {!pickup && parcel.status === 'STORED' && <Button title="Hướng dẫn nhận tại kiosk" icon="key" onPress={() => router.push({ pathname: '/pickup/[id]', params: { id: parcel.id } })} />}
       {!pickup && parcel.status === 'PICKUP_PENDING' && <Button title="Tiếp tục / xác nhận nhận hàng" icon="check" onPress={() => router.push({ pathname: '/pickup/[id]', params: { id: parcel.id } })} />}
       {pickup && parcel.status === 'STORED' && <Card>
-        <Label tone="title">Phiên nhận hàng từ kiosk</Label><Label tone="muted">Tại kiosk, lấy session_id và code một lần cho bưu kiện này (hiệu lực 30 giây). Luồng kiosk hiện tại dùng hai giá trị đó, không dùng mã TOTP sáu chữ số.</Label>
-        <Label>Mã định danh phiên (session_id)</Label><TextInput accessibilityLabel="Session ID từ kiosk" value={sessionId} onChangeText={setSessionId} autoCapitalize="none" autoCorrect={false} maxLength={36} editable={!data.actionBusy} style={input} />
-        <Label>Mã phiên (code)</Label><TextInput accessibilityLabel="Code một lần từ kiosk" value={code} onChangeText={setCode} autoCapitalize="none" autoCorrect={false} secureTextEntry maxLength={128} editable={!data.actionBusy} style={input} />
-        <Button title={data.actionBusy ? 'Đang gửi yêu cầu…' : 'Gửi phiên kiosk để nhận hàng'} disabled={data.actionBusy || !sessionId.trim() || !code} icon="key" onPress={() => { const entered = code; setCode(''); setConfirm(false); void data.controller?.requestPickup(parcel.id, sessionId.trim(), entered); }} />
-        {data.retryParcelId === parcel.id && <Button title="Thử lại đúng yêu cầu vừa gửi" secondary disabled={data.actionBusy} onPress={() => { void data.controller?.retryPickup(); }} />}
+        <Label tone="title">Nhận hàng bằng TOTP tại kiosk</Label><Label tone="muted">1. Đến kiosk và nhập mã phòng của bạn.</Label><Label tone="muted">2. Mở TOTP cư dân trên ứng dụng, nhập sáu chữ số lên bàn phím kiosk.</Label><Label tone="muted">3. Chọn một bưu kiện trên kiosk nếu có nhiều kiện. Kiosk xác thực và mở đúng tủ.</Label><Label tone="muted">Ứng dụng không gửi lệnh mở tủ từ xa. Khi kiosk tạo phiên nhận, màn hình này sẽ tự cập nhật.</Label>
       </Card>}
       {pickup && parcel.status === 'PICKUP_PENDING' && <Card>
         <Label tone="title">Lấy hàng và đóng cửa tủ</Label><Label tone="muted">Chỉ xác nhận sau khi bạn đã lấy bưu kiện và đóng cửa. Nút này không tự đánh dấu bưu kiện đã nhận; backend vẫn chờ sự kiện cửa và kết quả khóa từ thiết bị.</Label>

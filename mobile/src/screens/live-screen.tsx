@@ -30,7 +30,7 @@ export default function LiveScreen({ page = 'home' }: { page?: 'home' | 'parcels
     {showParcels && <><LiveDataFeedback /><LiveParcelsPanel page={page as 'home' | 'parcels' | 'history' | 'notifications'} /></>}
     {connected && profile ? <>
       {credential && <TotpSummary credential={credential} />}
-      <Card><Label tone="title">Kết nối an toàn</Label><Label selectable>{origin}</Label><Label tone="muted">Nhận hàng qua phiên do kiosk cấp. Ứng dụng chỉ báo hoàn tất sau khi backend xác minh trạng thái tủ.</Label></Card>
+      <Card><Label tone="title">Kết nối an toàn</Label><Label selectable>{origin}</Label><Label tone="muted">Nhập mã phòng và TOTP tại kiosk để nhận hàng. Ứng dụng không mở tủ từ xa, chỉ báo hoàn tất sau khi backend xác minh trạng thái tủ.</Label></Card>
       {page === 'profile' && <Button title="Cài đặt ứng dụng" secondary icon="settings" onPress={() => router.push('/settings')} />}
       <Button title="Đăng xuất Live Mode" icon="logout" onPress={() => { void logout(); }} />
     </> : null}

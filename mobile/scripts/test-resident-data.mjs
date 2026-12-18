@@ -72,6 +72,11 @@ function fixture() {
   return { controller, client, profile, session, calls, faults, records, activate,
     parcels: () => parcels, transactions: () => transactions, invalidated: () => invalidated,
     setData(p, t) { parcels = structuredClone(p); transactions = structuredClone(t); }, advance(ms) { now += ms; },
+    async kioskStartsPickup() {
+      parcels[0].status = 'PICKUP_PENDING';
+      transactions.push({ id: id(3), parcel_id: parcelId, locker_id: 'L01', kind: 'PICKUP', status: 'PENDING', active: 1, confirmed: 0, created_at: now / 1000, closed_at: null });
+      await controller.refresh();
+    },
     deviceCompletes() { parcels[0].status = 'COMPLETED'; const tx = transactions.find((item) => item.kind === 'PICKUP'); tx.status = 'COMPLETED'; tx.active = 0; tx.closed_at = now / 1000; },
   };
 }
@@ -167,48 +172,49 @@ test('401 and local token expiry clear private data instead of falling back to D
   }
 });
 
-test('legacy kiosk request sends exact fields, never a generated TOTP or account ID', async () => {
-  const f = fixture(); await f.activate(); await f.controller.requestPickup(parcelId, kioskId, kioskCode);
-  const request = f.calls.find((call) => call.path === `/pickups/${parcelId}`);
-  assert.deepEqual(request.input, { session_id: kioskId, code: kioskCode });
-  assert.equal(f.controller.getSnapshot().parcels[0].status, 'PICKUP_PENDING');
-  assert.equal(pickupCompleted(f.controller.getSnapshot().parcels[0], f.controller.getSnapshot().transactions), false);
-});
-
-test('invalid kiosk code is a useful error and does not log out the resident', async () => {
-  const f = fixture(); await f.activate(); f.faults.invalidCode = true;
-  await f.controller.requestPickup(parcelId, kioskId, kioskCode);
-  assert.match(f.controller.getSnapshot().error, /Mã phiên kiosk không đúng/);
-  assert.equal(f.controller.getSnapshot().parcels[0].status, 'STORED'); assert.equal(f.invalidated(), 0);
-});
-
-test('malformed session, wrong parcel or unavailable parcel cannot initiate pickup', async () => {
+test('Resident app has no API or controller operation that can start a remote unlock', async () => {
   const f = fixture(); await f.activate();
-  await f.controller.requestPickup(id(999), kioskId, kioskCode);
-  await f.controller.requestPickup(parcelId, 'not-a-session-uuid', kioskCode);
-  f.setData([{ ...f.parcels()[0], status: 'EXCEPTION' }], f.transactions());
-  await f.controller.requestPickup(parcelId, kioskId, kioskCode);
+  assert.equal(f.client.requestPickup, undefined);
+  assert.equal(f.controller.requestPickup, undefined);
+  assert.equal(f.controller.retryPickup, undefined);
+  assert.equal(f.controller.getSnapshot().parcels[0].status, 'STORED');
   assert.equal(f.calls.filter((call) => call.path.startsWith('/pickups/')).length, 0);
 });
 
-test('lost pickup response reconciles without replaying kiosk consumption or unlock', async () => {
-  const f = fixture(); await f.activate(); f.faults.losePickup = true;
-  await f.controller.requestPickup(parcelId, kioskId, kioskCode);
-  assert.equal(f.controller.getSnapshot().retryParcelId, parcelId);
-  await f.controller.retryPickup(); assert.equal(f.controller.getSnapshot().parcels[0].status, 'PICKUP_PENDING');
-  assert.equal(f.calls.filter((call) => call.path === `/pickups/${parcelId}`).length, 1);
+test('kiosk-created pickup is observed through polling, without a resident unlock request', async () => {
+  const f = fixture(); await f.activate(); await f.kioskStartsPickup();
+  assert.equal(f.controller.getSnapshot().parcels[0].status, 'PICKUP_PENDING');
+  assert.equal(f.calls.filter((call) => call.path.startsWith('/pickups/')).length, 0);
 });
 
-test('uncertain request before commit retries the same UUID and payload', async () => {
-  const f = fixture(); await f.activate(); f.faults.beforePickup = true;
-  await f.controller.requestPickup(parcelId, kioskId, kioskCode); await f.controller.retryPickup();
-  const calls = f.calls.filter((call) => call.path === `/pickups/${parcelId}`);
-  assert.equal(calls.length, 2); assert.equal(calls[0].headers['X-Request-ID'], calls[1].headers['X-Request-ID']);
-  assert.deepEqual(calls[0].input, calls[1].input);
+test('wrong parcel or exception cannot be confirmed from the app', async () => {
+  const f = fixture(); await f.activate();
+  await f.controller.confirmPickup(id(999));
+  f.setData([{ ...f.parcels()[0], status: 'EXCEPTION' }], f.transactions());
+  await f.controller.confirmPickup(parcelId);
+  assert.equal(f.calls.filter((call) => call.path.startsWith('/pickups/')).length, 0);
+});
+
+test('offline confirmation preserves pickup pending and never fabricates device success', async () => {
+  const f = fixture(); await f.activate(); await f.kioskStartsPickup();
+  f.faults.offline = true; await f.controller.confirmPickup(parcelId);
+  assert.equal(f.controller.getSnapshot().parcels[0].status, 'PICKUP_PENDING');
+  assert.ok(f.controller.getSnapshot().error);
+  assert.equal(f.calls.filter((call) => call.path.endsWith('/confirm')).length, 0);
+});
+
+test('uncertain confirmation before commit retries the same UUID', async () => {
+  const f = fixture(); await f.activate(); await f.kioskStartsPickup();
+  let first = true;
+  f.faults.hook = (call) => { if (call.path.endsWith('/confirm') && first) { first = false; throw new Error('mock disconnected before commit'); } };
+  await f.controller.confirmPickup(parcelId); await f.controller.confirmPickup(parcelId);
+  const calls = f.calls.filter((call) => call.path.endsWith('/confirm'));
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].headers['X-Request-ID'], calls[1].headers['X-Request-ID']);
 });
 
 test('confirmation never fabricates completion; device-verified backend data is required for history', async () => {
-  const f = fixture(); await f.activate(); await f.controller.requestPickup(parcelId, kioskId, kioskCode);
+  const f = fixture(); await f.activate(); await f.kioskStartsPickup();
   // Even an optimistic/misleading POST body must not become the parcel state.
   f.faults.confirmBody = { status: 'COMPLETED' }; await f.controller.confirmPickup(parcelId);
   let snapshot = f.controller.getSnapshot();
@@ -220,7 +226,7 @@ test('confirmation never fabricates completion; device-verified backend data is 
 });
 
 test('history rejects partial snapshots and exceptions even if one source claims completion', async () => {
-  const f = fixture(); await f.activate(); await f.controller.requestPickup(parcelId, kioskId, kioskCode);
+  const f = fixture(); await f.activate(); await f.kioskStartsPickup();
   f.parcels()[0].status = 'COMPLETED'; await f.controller.refresh();
   assert.equal(pickupCompleted(f.controller.getSnapshot().parcels[0], f.controller.getSnapshot().transactions), false);
   f.parcels()[0].status = 'EXCEPTION'; f.transactions().find((tx) => tx.kind === 'PICKUP').status = 'EXCEPTION';
@@ -228,7 +234,7 @@ test('history rejects partial snapshots and exceptions even if one source claims
 });
 
 test('lost confirmation can be retried without duplicating a confirmed action', async () => {
-  const f = fixture(); await f.activate(); await f.controller.requestPickup(parcelId, kioskId, kioskCode);
+  const f = fixture(); await f.activate(); await f.kioskStartsPickup();
   f.faults.loseConfirm = true; await f.controller.confirmPickup(parcelId); await f.controller.confirmPickup(parcelId);
   assert.equal(f.calls.filter((call) => call.path.endsWith('/confirm')).length, 1);
   assert.equal(f.controller.getSnapshot().parcels[0].status, 'PICKUP_PENDING');
