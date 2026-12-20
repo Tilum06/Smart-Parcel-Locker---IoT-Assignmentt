@@ -33,7 +33,8 @@ void Node::sample(unsigned i,bool closed,uint32_t now) {
     // Allow the existing lock PWM to settle; contact loss cuts PWM before result.
     if(s.lock_pending && now-s.lock_at>=500 && s.door.canLock(now)) {
         s.lock_pending=false;
-        reply(s.context,"COMMAND_RESULT",pair("action","LOCK")+","+pair("result","LOCK_APPLIED")+","+pair("door","CLOSED"));
+        const auto action=central::field(s.context,"action");
+        reply(s.context,"COMMAND_RESULT",pair("action",action)+","+pair("result",action+"_APPLIED")+","+pair("door","CLOSED"));
     }
 }
 void Node::command(const central::Message& m,uint32_t now) {
@@ -66,11 +67,15 @@ void Node::command(const central::Message& m,uint32_t now) {
     if(std::find(ledger_.begin(),ledger_.end(),m.request)!=ledger_.end()) return error("DUPLICATE_COMMAND");
     if(ledger_.size()>=64) return error("COMMAND_CAPACITY");
     const auto intent=m.transaction+":"+m.locker+":"+action;
-    if(std::find(actions_.begin(),actions_.end(),intent)!=actions_.end()) return error("DUPLICATE_INTENT");
-    actions_.push_back(intent);
+    const bool recovery=action=="RECOVER_LOCK";
+    if(!recovery && std::find(actions_.begin(),actions_.end(),intent)!=actions_.end()) return error("DUPLICATE_INTENT");
+    if(!recovery) actions_.push_back(intent);
     ledger_.push_back(m.request); // Failed/uncertain commands cannot be replayed.
     if(!s.door.canLock(now)) return error("NEED_CLOSED_1S");
-    if(action=="UNLOCK") {
+    if(recovery) {
+        // Close-only recovery never invents a door cycle or ordinary completion.
+        s.door.cancel();s.awaiting_lock=false;s.lock_pending=false;
+    } else if(action=="UNLOCK") {
         if(s.awaiting_lock || s.lock_pending || s.door.phase!=Phase::Idle) return error("CYCLE_ACTIVE");
         if(!s.door.begin(now)) return error("CYCLE_ACTIVE");
     } else if(!s.awaiting_lock || !s.opened || s.context.transaction!=m.transaction) return error("NEED_DOOR_CYCLE");

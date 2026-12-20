@@ -60,6 +60,9 @@ class Central {
     std::array<DebugSlot,2> debug_{};
     unsigned debug_locker_=0;
     std::string debug_notice_="Waiting for Node status";
+    std::string relock_request_,relock_transaction_,relock_locker_,relock_notice_;
+    bool relock_busy_=false;
+    void relock(uint32_t now);
     void debug_command(bool unlock,uint32_t now);
     std::string id();
     void emit(const char* type,const std::string& payload,const std::string& request="");

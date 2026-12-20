@@ -59,7 +59,7 @@ void Central::key(const KeyEvent& event,uint32_t now) {
         if (event.key=='1' || event.key=='2') debug_locker_=event.key-'1';
         else if (event.key=='A' || event.key=='B') debug_command(event.key=='A',now);
         else if (event.key=='*') {
-            if (debug_[0].active || debug_[1].active) debug_notice_="Finish locking first";
+            if (relock_busy_ || debug_[0].active || debug_[1].active) debug_notice_="Finish locking first";
             else screen_=Screen::Home;
         }
         return;
@@ -77,6 +77,7 @@ void Central::key(const KeyEvent& event,uint32_t now) {
     if (event.state!=KeyState::Press) return;
     activity_at_=now;
     const char k=event.key;
+    if (screen_==Screen::Error && recovery_ && k=='B') { relock(now); return; }
     if (screen_==Screen::Home) {
         if (k=='A'||k=='B') {
             clear_input(); request_.clear(); flow_request_.clear();
@@ -114,7 +115,30 @@ void Central::key(const KeyEvent& event,uint32_t now) {
         if (screen_==Screen::Waiting) screen_=Screen::Closing;
     }
 }
+void Central::relock(uint32_t now) {
+    if (screen_==Screen::Error && (transaction_.empty() || !valid_locker(locker_))) {
+        relock_notice_="Unknown locker; contact staff"; return;
+    }
+    const auto& d=debug_[valid_locker(locker_)?(locker_=="L02"?1:0):debug_locker_];
+    if (relock_busy_) return;
+    if (!radio_ready_ || !node_online_ || !d.valid || uint32_t(now-d.seen)>1500 || !d.ready) {
+        relock_notice_="Node/status unavailable"; return;
+    }
+    if (d.door!="CLOSED" || d.closed_ms<1000) { relock_notice_="Close door; wait 1 second"; return; }
+    if (pending_.size()>=4 || radio_.size()>=8) { relock_notice_="Wait, then press B again"; return; }
+    Message m; m.type="COMMAND"; m.source=1; m.target=2; m.boot=boot_; m.request=id();
+    m.sequence=++sequence_; m.locker=valid_locker(locker_)?locker_:(debug_locker_?"L02":"L01");
+    m.transaction=transaction_.empty()?id():transaction_;
+    m.payload=object({{"action","RECOVER_LOCK"},{"central_boot_id",boot_},{"node_boot_id",node_boot_},
+        {"deadline_ms",std::to_string(uint32_t(d.uptime+uint32_t(now-d.seen)+2000))}});
+    relock_request_=m.request; relock_transaction_=m.transaction; relock_locker_=m.locker;
+    relock_busy_=true; relock_notice_="Relocking; wait for Node";
+    pending_.push_back({m,now}); radio_.push_back(m);
+}
 void Central::debug_command(bool unlock,uint32_t now) {
+    if (relock_busy_) return;
+    if (!unlock && !debug_[debug_locker_].active) { relock(now); return; }
+    relock_notice_.clear();
     auto& d=debug_[debug_locker_];
     if (!radio_ready_ || !node_online_ || !d.valid || uint32_t(now-d.seen)>1500 || !d.ready) {
         debug_notice_="Node/status unavailable"; return;
@@ -136,11 +160,12 @@ void Central::debug_command(bool unlock,uint32_t now) {
     debug_notice_="Sending; awaiting Node result";
 }
 void Central::poll(uint32_t now) {
-    if (!radio_ready_ || uint32_t(now-poll_at_)<(screen_==Screen::Debug?350u:1500u) || pending_.size()>=4 || radio_.size()>=8) return;
+    const bool recovering=screen_==Screen::Error && valid_locker(locker_);
+    if (!radio_ready_ || uint32_t(now-poll_at_)<((screen_==Screen::Debug || recovering)?350u:1500u) || pending_.size()>=4 || radio_.size()>=8) return;
     for (const auto& p:pending_) if ((field(p.message,"action")=="GET_STATUS" || field(p.message,"action")=="PING")) return;
     poll_at_=now;
     Message m; m.type="COMMAND"; m.source=1; m.target=2; m.boot=boot_; m.request=id();
-    m.sequence=++sequence_; m.locker=(screen_==Screen::Debug?debug_locker_:(poll_locker_++%2))?"L02":"L01";
+    m.sequence=++sequence_; m.locker=recovering?locker_:((screen_==Screen::Debug?debug_locker_:(poll_locker_++%2))?"L02":"L01");
     m.payload=object({{"action",node_boot_.empty()?"PING":"GET_STATUS"},{"central_boot_id",boot_}});
     pending_.push_back({m,now}); radio_.push_back(m);
 }
@@ -161,7 +186,7 @@ void Central::tick(uint32_t now) {
         heartbeat_at_=now; emit("HEARTBEAT",node_online_?"{\"node_online\":true}":"{\"node_online\":false}");
     }
     if ((screen_==Screen::Waiting || screen_==Screen::Closing) && uint32_t(now-request_at_)>12000) fail("Backend request timeout");
-    if (screen_==Screen::Access && uint32_t(now-progress_at_)>120000) fail("Locker progress timeout");
+    if (screen_==Screen::Access && uint32_t(now-progress_at_)>300000) fail("Locker progress timeout");
     if ((screen_==Screen::Room || screen_==Screen::Phone || screen_==Screen::Size || screen_==Screen::Review ||
          screen_==Screen::Pickup) &&
         uint32_t(now-activity_at_)>60000) {
@@ -173,7 +198,8 @@ void Central::tick(uint32_t now) {
             emit("ERROR",object({{"code","COMMAND_TIMEOUT"},{"action",field(m,"action")}}),m.request);
             if ((field(m,"action")!="GET_STATUS" && field(m,"action")!="PING")) {
                 auto& d=debug_[m.locker=="L02"?1:0];
-                if (!d.transaction.empty() && m.transaction==d.transaction) { d.busy=false; debug_notice_="Command timeout; check Node"; }
+                if (m.request==relock_request_) { relock_busy_=false; relock_notice_="Relock timeout; inspect locker"; }
+                else if (!d.transaction.empty() && m.transaction==d.transaction) { d.busy=false; debug_notice_="Command timeout; check Node"; }
                 else fail("Command timeout: check locker");
             }
             pending_.erase(pending_.begin()+i);
@@ -201,7 +227,9 @@ void Central::gateway(const Message& m,uint32_t now) {
             (m.request!=flow_request_ && m.request!=request_)) return;
         const auto status=field(m,"status");
         if (m.type=="ERROR" || status=="ERROR") {
-            gateway_sequence_=m.sequence; gateway_seen_=now; fail("Backend transaction error"); return;
+            gateway_sequence_=m.sequence; gateway_seen_=now;
+            if (screen_!=Screen::Error) fail("Backend transaction error");
+            return;
         }
         if (status!="UNLOCKING" && status!="UNLOCK_APPLIED" && status!="DOOR_OPEN" &&
             status!="DOOR_CLOSED" && status!="LOCKING" && status!="COMPLETED") return;
@@ -267,7 +295,8 @@ void Central::gateway(const Message& m,uint32_t now) {
     }
     if (m.type!="COMMAND") return;
     const std::string action=field(m,"action");
-    if (!command_action(action) || !valid_locker(m.locker)) return;
+    // Recovery is a local B action, never an arbitrary Gateway command.
+    if (!command_action(action) || action=="RECOVER_LOCK" || !valid_locker(m.locker)) return;
     const bool readonly=action=="GET_STATUS" || action=="PING";
     gateway_sequence_=m.sequence; gateway_seen_=now;
     for (const auto& c:ledger_) if (c.id==m.request) {
@@ -310,6 +339,23 @@ void Central::node(const Message& m,uint32_t now) {
     }
     if (m.sequence<=node_sequence_) return;
     auto& d=debug_[m.locker=="L02"?1:0];
+    if (m.request==relock_request_ && m.transaction==relock_transaction_ && m.locker==relock_locker_ &&
+        field(m,"action")=="RECOVER_LOCK") {
+        if (m.type=="ACK") {
+            if (pending==pending_.end() || field(m,"status")!="RECEIVED") return;
+        } else if (m.type=="COMMAND_RESULT" || m.type=="ERROR") {
+            if (m.type=="COMMAND_RESULT") {
+                if (pending==pending_.end() || field(m,"result")!="RECOVER_LOCK_APPLIED" || field(m,"door")!="CLOSED") return;
+                relock_notice_=transaction_.empty()?"Servo LOCK applied":"Servo LOCK; transaction failed";
+                d.servo="LOCK"; d.active=false;
+            } else { relock_notice_="Relock error: "+field(m,"code"); d.valid=false; }
+            relock_busy_=false;
+            if (pending!=pending_.end()) pending_.erase(pending);
+        } else return;
+        node_sequence_=m.sequence; node_seen_=now; node_online_=true;
+        Message copy=m; copy.target=0; if(serial_.size()<24) serial_.push_back(copy);
+        return;
+    }
     const bool debug_message=!d.transaction.empty() && m.transaction==d.transaction &&
         (m.request==d.unlock_request || m.request==d.lock_request);
     if (debug_message) {
@@ -347,7 +393,7 @@ void Central::node(const Message& m,uint32_t now) {
             for(const auto& c:ledger_) if(c.id==m.request && c.transaction==m.transaction &&
                 c.locker==m.locker && c.action==field(m,"action")) correlated=true;
             if(m.type!="ERROR" || !correlated) return;
-            if(m.transaction==transaction_ && m.locker==locker_) fail("Locker command error");
+            if(m.transaction==transaction_ && m.locker==locker_) fail(field(m,"code")=="CYCLE_TIMEOUT"?"Door operation timed out":"Locker command error");
         } else {
         if (field(m,"action")!=field(pending->message,"action")) return;
         if (m.type=="ACK" && field(m,"status")!="RECEIVED") return;
@@ -360,7 +406,7 @@ void Central::node(const Message& m,uint32_t now) {
                 else locked_=true;
             }
             pending_.erase(pending);
-        } else if (m.type=="ERROR") { pending_.erase(pending); fail("Locker command error"); }
+        } else if (m.type=="ERROR") { pending_.erase(pending); fail(field(m,"code")=="CYCLE_TIMEOUT"?"Door operation timed out":"Locker command error"); }
         }
         // ACK intentionally leaves the command pending and never marks unlocked.
     } else if (m.type=="DOOR_EVENT") {
@@ -403,7 +449,8 @@ void Central::transport_failed(const Message& m) {
     pending_.erase(std::remove_if(pending_.begin(),pending_.end(),[&](const Pending& p){return p.message.request==m.request;}),pending_.end());
     if ((field(m,"action")!="GET_STATUS" && field(m,"action")!="PING")) {
         auto& d=debug_[m.locker=="L02"?1:0];
-        if (!d.transaction.empty() && m.transaction==d.transaction) { d.busy=false; debug_notice_="Radio failed; check Node"; }
+        if (m.request==relock_request_) { relock_busy_=false; relock_notice_="Radio failed; inspect locker"; }
+        else if (!d.transaction.empty() && m.transaction==d.transaction) { d.busy=false; debug_notice_="Radio failed; check Node"; }
         else fail("Radio send failed: no retry");
     }
 }
@@ -418,7 +465,7 @@ View Central::view() const {
             d.valid?"Door: "+d.door:"Door: UNKNOWN (no fresh data)",
             d.valid?"Servo: "+d.servo:"Servo: UNKNOWN",
             d.valid && d.ready?"Node driver READY":"Node/status unavailable",
-            debug_notice_,"1 L01 / 2 L02","A Unlock / B Lock"};
+            relock_notice_.empty()?debug_notice_:relock_notice_,"1 L01 / 2 L02","A Unlock / B Lock"};
         v.footer="* Return home (finish cycle first)"; break;
     }
     case Screen::Home: v.title="PARCEL LOCKER"; v.lines={"Welcome","","A = Deposit","B = Pickup","","",""}; v.footer="Choose A or B"; break;
@@ -437,7 +484,9 @@ View Central::view() const {
         else if (message=="Backend offline" || message=="Backend disconnected") message="Service unavailable";
         else if (message=="Backend request timeout" || message=="Locker progress timeout") message="Taking too long";
         else if (message=="Backend request error" || message=="Backend transaction error") message="Unable to complete request";
-        v.lines={message,"",recovery_?"Please ask for help":"Check details and try again",recovery_?"Do not start again":"","","",""}; v.footer=recovery_?"Please contact staff":"# / * Return home"; break; }
+        v.lines={message,"",recovery_?"Please ask for help":"Check details and try again",recovery_?"Do not start again":"",
+            recovery_ && valid_locker(locker_)?"B Relock after closing door":"",relock_notice_,""};
+        v.footer=recovery_?(valid_locker(locker_)?"Close door, then B to relock":"Please contact staff"):"# / * Return home"; break; }
     case Screen::Diagnostics: {
         v.title="HARDWARE TEST"; unsigned count=0; for(unsigned i=0;i<16;++i) if(tested_&(1u<<i)) ++count;
         v.lines={"Key: "+last_key_+"  "+last_event_,"Keys observed: "+std::to_string(count)+"/16","123A  456B  789C  *0#D","A  Start color test","Hold D to return home","Hold: 800ms; debounce: 25ms","No ghost/multi-key input"};

@@ -104,3 +104,22 @@ def test_usb_loss_retains_reservation_without_writing_closed_port(system):
         row=c.execute('SELECT status,active FROM transactions WHERE id=?',(tx,)).fetchone()
         assert tuple(row)==('EXCEPTION',1)
         assert c.execute("SELECT state FROM lockers WHERE id='L01'").fetchone()[0]=='UNKNOWN'
+
+
+def test_close_only_recovery_never_completes_failed_deposit(system):
+    db,_,tokens=system
+    w=Wire(db,tokens['kiosk']); w.status()
+    w.pc('REQUEST',dict(operation='DEPOSIT',room_code='001',recipient_phone='0000000001',parcel_size='S'))
+    unlock=w.command('UNLOCK'); w.result(unlock)
+    w.node('DOOR_EVENT',unlock,dict(door='OPEN'))
+    w.node('ERROR',unlock,dict(action='UNLOCK',code='CYCLE_TIMEOUT'))
+    recover=dict(unlock,request_id='central-recover-1')
+    w.node('ACK',recover,dict(action='RECOVER_LOCK',status='RECEIVED'))
+    w.node('COMMAND_RESULT',recover,dict(action='RECOVER_LOCK',result='RECOVER_LOCK_APPLIED',door='CLOSED'))
+    with db.read() as c:
+        tx=c.execute('SELECT * FROM transactions WHERE id=?',(unlock['transaction_id'],)).fetchone()
+        assert tx['status']=='EXCEPTION' and tx['active']==1 and tx['locked_sequence'] is None
+        assert c.execute('SELECT status FROM parcels WHERE id=?',(tx['parcel_id'],)).fetchone()[0]=='EXCEPTION'
+        assert c.execute("SELECT state,online FROM lockers WHERE id='L01'").fetchone()[:]==('UNKNOWN',0)
+        assert c.execute("SELECT count(*) FROM event_logs WHERE transaction_id=? AND event='RECOVERY_LOCK_APPLIED'",(tx['id'],)).fetchone()[0]==1
+    assert not any(m['payload'].get('status')=='COMPLETED' for m in w.out)

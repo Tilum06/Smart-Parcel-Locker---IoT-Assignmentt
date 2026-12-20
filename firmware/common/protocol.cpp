@@ -63,7 +63,7 @@ bool valid_utf8(const std::string& s) {
     return true;
 }
 bool valid_locker(const std::string& s) { return s == "L01" || s == "L02"; }
-bool command_action(const std::string& s) { return s=="UNLOCK" || s=="LOCK" || s=="GET_STATUS" || s=="PING"; }
+bool command_action(const std::string& s) { return s=="UNLOCK" || s=="LOCK" || s=="RECOVER_LOCK" || s=="GET_STATUS" || s=="PING"; }
 bool decode_json(const std::string& line, Message& out) {
     if (line.empty() || line.size()>kMaxLine || !valid_utf8(line) || !one_object(line)) return false;
     StaticJsonDocument<2048> d;
