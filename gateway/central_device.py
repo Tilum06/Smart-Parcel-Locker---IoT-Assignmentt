@@ -2,7 +2,7 @@
 import logging
 from uuid import uuid4, uuid5, NAMESPACE_URL
 from backend.devices import DeviceEvent, fail_safe, ingest
-from backend.state import BusinessError
+from backend.state import BusinessError, log as audit_log
 
 log = logging.getLogger(__name__)
 LOCKERS = ('L01', 'L02')
@@ -88,6 +88,9 @@ class CentralDevice:
             return
         if m['boot_id'] != self.node_boot or m['sequence'] <= self.sequence or not self.anchor:
             return
+        if p.get('action') == 'RECOVER_LOCK':
+            self._recovery(m)
+            return
         command = self.known.get(m['request_id'])
         if not command or command[:2] != (m['transaction_id'], m['locker_id']):
             return
@@ -105,6 +108,10 @@ class CentralDevice:
             event_kind = 'DOOR_' + door
         elif kind == 'ERROR':
             event_kind = 'ERROR'
+            code = p.get('code')
+            code = code if code in ('CYCLE_TIMEOUT','CONTACT_LOST','PWM_FAILED','NEED_CLOSED_1S',
+                                    'NEED_DOOR_CYCLE','COMMAND_EXPIRED','BOOT_OR_TRANSACTION') else 'NODE_ERROR'
+            log.warning('Node command failed locker=%s action=%s code=%s', m['locker_id'], action, code)
         else:
             return
         observed = self.observed(uptime)
@@ -129,6 +136,34 @@ class CentralDevice:
         b.progress(event_kind)
         if kind == 'ERROR':
             self.offline('NODE_COMMAND_ERROR', m['locker_id'])
+
+    def _recovery(self, m):
+        """Physical close-only recovery is audited separately from parcel completion."""
+        b = self.bridge; p = m['payload']; kind = m['message_type']
+        if self.observed(p['uptime_ms']) is None:
+            return
+        if kind == 'ACK' and p.get('status') == 'RECEIVED':
+            event = 'RECOVERY_LOCK_REQUESTED'
+        elif kind == 'COMMAND_RESULT' and p.get('result') == 'RECOVER_LOCK_APPLIED' and p.get('door') == 'CLOSED':
+            event = 'RECOVERY_LOCK_APPLIED'
+        elif kind == 'ERROR':
+            event = 'RECOVERY_LOCK_ERROR'
+        else:
+            return
+        with b.db.write() as conn:
+            tx = conn.execute('SELECT * FROM transactions WHERE id=? AND locker_id=?',
+                              (m['transaction_id'], m['locker_id'])).fetchone()
+            # Standalone debug/reboot recovery has no business transaction to alter.
+            if tx and tx['status'] in ('PENDING','EXCEPTION'):
+                if tx['status'] == 'PENDING':
+                    fail_safe(conn, tx)
+                audit_log(conn, tx['parcel_id'], tx['id'], tx['locker_id'], event)
+                conn.execute('UPDATE lockers SET online=0 WHERE id=?', (tx['locker_id'],))
+        self.sequence = m['sequence']
+        for request, context in list(self.known.items()):
+            if context[:2] == (m['transaction_id'],m['locker_id']):
+                self.known[request] = context[:3] + (None,)
+        log.info('Node recovery locker=%s event=%s; no parcel completion', m['locker_id'], event)
 
     def observed(self, uptime):
         b = self.bridge

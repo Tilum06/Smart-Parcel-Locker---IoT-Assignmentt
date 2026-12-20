@@ -78,7 +78,24 @@ int main() {
     second.sequence++;second.request="lock-open";second.payload="{\"action\":\"LOCK\",\"central_boot_id\":\"central0001\",\"node_boot_id\":\"node0001\",\"deadline_ms\":\"6000\"}";
     node.sample(1,false,4100);node.sample(1,false,4140);node.take();
     node.command(wire(second),4140);assert(node.take()[0].type=="ERROR" && moves==3);
-    node.sample(1,false,64000);node.take();assert(duty[1]==0 && moves==3);
+    node.sample(1,false,64000);node.take();assert(duty[1]==locker::kUnlockDuty && moves==3);
+    node.sample(1,false,303999);assert(node.take().empty() && duty[1]==locker::kUnlockDuty);
+    node.sample(1,false,304000);replies=node.take();assert(duty[1]==0 && moves==3);
+    assert(replies.size()==1 && field(replies[0],"code")=="CYCLE_TIMEOUT");
+    second.sequence++;second.request="recover-open";
+    second.payload="{\"action\":\"RECOVER_LOCK\",\"central_boot_id\":\"central0001\",\"node_boot_id\":\"node0001\",\"deadline_ms\":\"306000\"}";
+    node.command(wire(second),304000);assert(field(node.take()[0],"code")=="NEED_CLOSED_1S");
+    node.sample(1,true,304100);node.sample(1,true,305100);node.take();
+    second.sequence++;second.request="recover-closed";
+    node.command(wire(second),305100);replies=node.take();assert(replies.size()==1 && replies[0].type=="ACK");
+    node.sample(1,true,305599);assert(node.take().empty());
+    node.sample(1,true,305600);replies=node.take();assert(replies.size()==1);
+    assert(field(replies[0],"result")=="RECOVER_LOCK_APPLIED" && duty[1]==locker::kLockDuty);
+    // Recovery still cuts PWM immediately if the contact opens during settling.
+    second.sequence++;second.request="recover-again";
+    second.payload="{\"action\":\"RECOVER_LOCK\",\"central_boot_id\":\"central0001\",\"node_boot_id\":\"node0001\",\"deadline_ms\":\"308000\"}";
+    node.command(wire(second),305700);node.take();node.sample(1,false,305701);
+    replies=node.take();assert(duty[1]==0 && field(replies[0],"code")=="CONTACT_LOST");
     // A lost contact during the 500ms lock settling interval must never report LOCK_APPLIED.
     uint16_t settling=0;
     locker::Node guarded("newnode",[&](unsigned,uint16_t value){settling=value;return true;});
