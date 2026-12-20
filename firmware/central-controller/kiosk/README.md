@@ -1,9 +1,11 @@
-# Kiosk LVGL/keypad — revision 1.3
+# Kiosk ST7789 / LVGL / Keypad — MVP v2.1
 
-Owner **Member A**, FW-03. ST7789 SPI 240×240 + LVGL/keypad 4×4 trong Central; chưa có UI chạy được. Room code chỉ chữ số, SĐT chuỗi, chọn S/M/L; nhập/sửa/xem lại rồi Backend đối chiếu cư dân admin tạo trước. Không tự tạo account, không xác thực shipper, không log SĐT.
+**Planned**, chạy trên Central Yolo UNO ESP32-S3 Node 1. ST7789 SPI 240×240 và keypad ma trận 4×4. [Pinout duy nhất](../../../hardware/PINOUT.md); thứ tự dây keypad, CS/BLK màn hình và library version chưa Verified trên phần cứng.
 
-Hiển thị ngăn/nâng size và hướng dẫn đặt; ghi confirmation độc lập với DOOR_EVENT, chấp nhận confirm trước hoặc sau đóng cửa. Backend chỉ phát LOCK khi có door cycle đúng phiên và cửa CLOSED; completion còn cần STATUS/latch ENGAGED mới, không báo xong từ ACK.
+Gửi: chọn gửi → mã phòng → SĐT người nhận → size S/M → chuyển Backend → hiển thị ngăn được cấp/hướng dẫn → đặt hàng/đóng cửa/xác nhận. Backend best-fit S→L01 hoặc L02, M→L02; Central chỉ hiển thị kết quả, không tự cấp ngăn.
 
-Nhận hàng: chọn phiên kiosk, Backend cấp mã ngắn hạn qua kênh kiosk đã auth, hiển thị trên ST7789; người nhận nhập vào Web App. Bind kiosk/pickup session, one-use/TTL/attempt policy còn P-03/D-06 cần duyệt; không log hoặc gửi code lên CoreIOT. Mã có thể chia sẻ từ xa, không chứng minh vị trí tuyệt đối, không SMS OTP.
+Nhận v2.1: người nhận login App, chọn kiện và xem PIN 6 chữ số/30 giây do Backend cấp → nhập PIN tại keypad → Central gửi USB Serial tới Backend → Backend kiểm quyền/kiện/hạn/kiosk scope, tiêu thụ một lần và gửi UNLOCK → hiển thị hướng dẫn lấy hàng, đóng cửa, xác nhận. Giữ số 0 đầu; hỗ trợ sửa/hủy theo UI sẽ chốt. Không log PIN/PII, không tự mở nếu Backend mất phản hồi; không TOTP offline.
 
-D-01 bảng kích thước thật còn mở, số cm mẫu không phải chính thức; D-09/P-02 GPIO/display lib version còn gate. UI có thể prototype M1 bằng fixture, integration M2. Đọc [INTERFACES](../../../docs/INTERFACES.md), [TEST_PLAN](../../../docs/TEST_PLAN.md): TC-01/04/05/16C/19/31/32/33; chưa có kết quả PASS chức năng.
+Kiosk không còn hiển thị mã để người dùng nhập lên App theo thiết kế mục tiêu. **Phase 1/simulator vẫn dùng flow mã kiosk cũ**, chưa có API PIN/keypad mới. Xác nhận nhận hàng từ kiosk cần contract/authorization mới; hiện endpoint confirm pickup thuộc resident. [Interfaces](../../../docs/INTERFACES.md).
+
+ACK, kết quả servo và MC-38 là các dữ liệu khác nhau. Không thông báo chốt cơ khí đã gài chỉ từ LOCK_APPLIED; không có cảm biến chốt/kiện hàng. Firmware kiosk tích hợp chưa có evidence PASS.
