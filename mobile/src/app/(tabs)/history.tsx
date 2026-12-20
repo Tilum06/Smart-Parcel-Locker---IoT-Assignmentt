@@ -1,4 +1,3 @@
-import { modeScreen } from '@/components/resident/mode-screen';
-import HistoryScreen from '@/screens/history-screen';
+import LiveScreen from '@/screens/live-screen';
 
-export default modeScreen(HistoryScreen, 'history');
+export default function Page() { return <LiveScreen page='history' />; }

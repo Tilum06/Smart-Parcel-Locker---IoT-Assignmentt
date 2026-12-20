@@ -28,7 +28,7 @@ export function createLiveSession(client: Client, store: Store, now = Date.now,
       update({ busy: false, profile: null, error: message });
     }
     try { await store.clear(); } catch {
-      if (ticket === generation) update({ ...state, error: 'Không thể xóa phiên trong SecureStore. Hãy thử đăng xuất lại trước khi đóng ứng dụng.' });
+      if (ticket === generation) update({ ...state, error: 'Không thể xóa phiên đăng nhập trên thiết bị. Hãy thử đăng xuất lại.' });
     }
   }
   function establish(getSession: () => Promise<Session | null>) {
@@ -63,7 +63,7 @@ export function createLiveSession(client: Client, store: Store, now = Date.now,
       } catch (error) {
         if (candidate) await client.logout(candidate).catch(() => {});
         if (ticket === generation) await forget(error instanceof ApiError || error instanceof Error && error.message.startsWith('Không thể kết nối')
-          ? error.message : 'Không thể thiết lập phiên an toàn. Kiểm tra backend và SecureStore.', ticket);
+          ? error.message : 'Không thể lưu phiên đăng nhập trên thiết bị. Vui lòng thử lại.', ticket);
       }
     });
   }

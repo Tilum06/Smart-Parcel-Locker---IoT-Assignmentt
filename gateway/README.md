@@ -8,7 +8,7 @@ Module Gateway chạy **trong cùng ứng dụng Python FastAPI + SQLite**, khô
 
 App chọn kiện trước qua `POST /api/v1/me/totp/pickup-intent` (RESIDENT/HTTPS). Intent có hạn 120 giây; đổi kiện cần chờ chu kỳ TOTP kế tiếp để cùng một mã không đổi nghĩa. Kiosk chỉ nhập Room + TOTP. Backend trả đúng kiện đã chọn, không chọn mặc định, kể cả khi chỉ có một kiện.
 
-Trong giai đoạn USB-only: ESP-NOW mặc định tắt tại Central. Deposit kiểm tra thật Room/Phone/Size qua service; Pickup xác thực TOTP và intent thật. Cả hai trả `RESPONSE WAITING_DEVICE` khi thiếu Node. Không cấp ngăn offline, không tạo command, không phát thiết bị thành công hay COMPLETED. Pickup cần dữ liệu STORED hợp lệ đã có; Gateway không tự seed kiện. Nhấn #/* quay về Home; chọn lại trên App ở chu kỳ mới để thử Pickup lần nữa.
+Runtime hỗ trợ `EnableEspNow` trong `gateway.local.json`: khi bật, `central_device.py` gửi GET_STATUS có challenge, kiểm boot/uptime/sequence rồi cho phép allocation khi cửa CLOSED ổn định 1s. Deposit và Pickup gọi service thật, chỉ dispatch durable intent hiện tại một lần; ACK chưa phải thành công, chỉ Backend evidence hoàn chỉnh mới phát COMPLETED. Khi thiếu Node/cửa chưa sẵn sàng vẫn trả `RESPONSE WAITING_DEVICE`; không cấp ngăn offline hoặc giả kết quả thiết bị. Khi tắt flag, runtime chỉ phục vụ USB như trước. Pickup cần dữ liệu STORED hợp lệ đã có; Gateway không tự seed kiện. Nhấn #/* quay về Home; chọn lại trên App ở chu kỳ mới để thử Pickup lần nữa.
 
 `bridge.py` và phần `kind/link_id` phía dưới là adapter/evidence cũ, không được worker hiện tại dùng. Chưa kiểm tra qua USB vật lý; hai smoke API/Serial ở `backend/tests/test_central_mvp_smoke.py` không thay kiểm thử board.
 

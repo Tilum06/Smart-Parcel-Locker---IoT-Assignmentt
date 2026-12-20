@@ -5,6 +5,8 @@ trust at the ASGI server; this module never trusts an arbitrary X-Forwarded-Prot
 Request validation/errors are redacted and every handled response is no-store.
 """
 import sqlite3
+import logging
+from ipaddress import ip_address
 from typing import Annotated
 from collections.abc import Callable
 from uuid import UUID
@@ -21,6 +23,28 @@ from .auth import digest
 from .db import Database
 from .schemas import Input
 from .state import BusinessError
+
+logger = logging.getLogger('uvicorn.error.https')
+
+
+def request_is_https(request: Request) -> bool:
+    # Only Uvicorn's ASGI scheme is authoritative. Its outer ProxyHeadersMiddleware
+    # validates the original socket peer BEFORE rewriting scheme/client. Never
+    # accept a raw X-Forwarded-Proto or Forwarded header as an application bypass.
+    scheme = request.scope.get('scheme', '')
+    secure = scheme == 'https'
+    forwarded = request.headers.get('x-forwarded-proto', '').strip()
+    forwarded = forwarded if forwarded in ('http', 'https') else ('missing' if not forwarded else 'invalid')
+    try:
+        peer = 'loopback' if request.client and ip_address(request.client.host).is_loopback else 'non-loopback'
+    except ValueError:
+        peer = 'unknown'
+    # No path, body, query, identity headers, credentials, or client address values.
+    logger.log(logging.INFO if secure else logging.WARNING,
+               'HTTPS guard scheme=%s forwarded_proto=%s forwarded_for=%s client=%s accepted=%s',
+               scheme if scheme in ('http', 'https') else 'other', forwarded,
+               'present' if 'x-forwarded-for' in request.headers else 'missing', peer, secure)
+    return secure
 
 
 class PickupIntentInput(Input):
@@ -47,7 +71,7 @@ class SensitiveRoute(APIRoute):
 
         async def protected(request: Request):
             try:
-                if request.url.scheme != 'https':
+                if not request_is_https(request):
                     response = JSONResponse({'detail': 'https_required'}, status_code=426)
                 else:
                     response = await handler(request)

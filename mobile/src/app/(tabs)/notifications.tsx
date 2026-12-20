@@ -1,4 +1,3 @@
-import { modeScreen } from '@/components/resident/mode-screen';
-import NotificationsScreen from '@/screens/notifications-screen';
+import LiveScreen from '@/screens/live-screen';
 
-export default modeScreen(NotificationsScreen, 'notifications');
+export default function Page() { return <LiveScreen page='notifications' />; }

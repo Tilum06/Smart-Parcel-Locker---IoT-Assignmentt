@@ -33,10 +33,10 @@ export type Transport = (url: string, init: RequestInit) => Promise<{
 }>;
 
 function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Phản hồi backend không hợp lệ.');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Phản hồi dịch vụ chưa hợp lệ. Vui lòng thử lại.');
   return value as Record<string, unknown>;
 }
-function invalid(): never { throw new Error('Phản hồi backend không hợp lệ.'); }
+function invalid(): never { throw new Error('Phản hồi dịch vụ chưa hợp lệ. Vui lòng thử lại.'); }
 
 export const isCredentialId = (value: unknown): value is string => typeof value === 'string'
   && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -57,19 +57,19 @@ function parseStatus(value: unknown): TotpStatus {
 const enrollmentErrors: Record<string, string> = {
   pickup_selection_locked: 'Chờ chu kỳ TOTP tiếp theo trước khi đổi kiện hoặc chọn lại.',
   totp_step_consumed: 'Mã chu kỳ này đã dùng. Chờ chu kỳ tiếp theo rồi chọn kiện.',
-  totp_not_active: 'Hãy kích hoạt TOTP trước khi chọn kiện nhận.',
+  totp_not_active: 'Hãy thiết lập mã nhận hàng trước khi chọn kiện.',
   selected_parcel_unavailable: 'Kiện đã chọn chưa sẵn sàng. Hãy tải lại danh sách.',
   reauthentication_failed: 'Mật khẩu xác nhận không đúng. Vui lòng nhập lại.',
-  invalid_setup_session: 'Enrollment thuộc phiên đăng nhập trước. Hãy hủy đăng ký đang chờ rồi đăng ký lại.',
+  invalid_setup_session: 'Yêu cầu thiết lập thuộc lần đăng nhập trước. Vui lòng thiết lập lại.',
   enrollment_expired: 'Đăng ký đã hết hạn. Vui lòng đăng ký lại.',
-  enrollment_response_unavailable: 'Không thể lấy lại secret của đăng ký này. Hãy đồng bộ trạng thái.',
+  enrollment_response_unavailable: 'Không thể tiếp tục yêu cầu trước. Vui lòng thử thiết lập lại.',
   totp_verification_failed: 'Mã TOTP không hợp lệ hoặc đã hết chu kỳ. Kiểm tra ngày giờ tự động trên điện thoại rồi thử lại.',
   totp_enrollment_pending: 'Đã có đăng ký đang chờ. Hãy đồng bộ hoặc khôi phục đăng ký.',
-  totp_already_active: 'TOTP đã được kích hoạt. Hãy đồng bộ trạng thái.',
+  totp_already_active: 'Mã nhận hàng đã được thiết lập. Vui lòng cập nhật lại.',
   invalid_state_transition: 'Trạng thái TOTP đã thay đổi. Hãy đồng bộ lại.',
   request_id_payload_conflict: 'Dữ liệu retry không khớp. Hãy đồng bộ trước khi thử lại.',
   rate_limited: 'Thao tác quá nhiều lần. Vui lòng chờ rồi thử lại.',
-  totp_service_unavailable: 'Dịch vụ TOTP chưa sẵn sàng. Vui lòng liên hệ quản trị viên.',
+  totp_service_unavailable: 'Dịch vụ mã nhận hàng tạm thời chưa sẵn sàng. Vui lòng thử lại sau.',
 };
 const pickupErrors: Record<string, string> = {
   invalid_kiosk_session: 'Phiên kiosk đã hết hạn, đã dùng hoặc không khớp bưu kiện. Hãy lấy phiên mới tại kiosk.',
@@ -115,15 +115,15 @@ export function createBackendClient(baseUrl: string, transport: Transport, now =
         try { const data = record(await response.json()); if (typeof data.detail === 'string' && Object.hasOwn(pickupErrors, data.detail)) detail = data.detail; } catch { /* Never surface arbitrary backend input/error bodies. */ }
         if (detail) throw new ApiError(response.status, pickupErrors[detail], detail);
       }
-      if (response.status === 403) throw new ApiError(403, 'Chỉ tài khoản cư dân được sử dụng Live Mode.', 'role_forbidden');
-      if (response.status === 426) throw new ApiError(426, 'Backend yêu cầu HTTPS. Kiểm tra cấu hình TLS/proxy.');
+      if (response.status === 403) throw new ApiError(403, 'Vui lòng sử dụng tài khoản cư dân.', 'role_forbidden');
+      if (response.status === 426) throw new ApiError(426, 'Kết nối chưa được bảo mật. Vui lòng liên hệ ban quản lý.');
       if (response.status < 200 || response.status >= 300) throw new ApiError(response.status,
-        response.status === 429 ? 'Thao tác quá nhiều lần. Vui lòng thử lại sau.' : 'Backend chưa xử lý được yêu cầu. Vui lòng thử lại.');
+        response.status === 429 ? 'Thao tác quá nhiều lần. Vui lòng thử lại sau.' : 'Dịch vụ tạm thời chưa sẵn sàng. Vui lòng thử lại.');
       return await response.json();
     } catch (error) {
       if (error instanceof ApiError) throw error;
       // Never surface server bodies, transport internals, credentials or bearer headers.
-      throw new Error('Không thể kết nối backend an toàn. Kiểm tra mạng, HTTPS và địa chỉ máy chủ.');
+      throw new Error('Không thể kết nối dịch vụ. Kiểm tra mạng và thử lại.');
     } finally { clearTimeout(timeout); }
   }
   return {

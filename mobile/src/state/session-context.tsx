@@ -9,6 +9,7 @@ import { createLiveSession } from '@/auth/live-session';
 import { createTokenStore } from '@/auth/token-store';
 import { createTotpEnrollment } from '@/auth/totp-enrollment';
 import { createResidentData } from '@/auth/resident-data';
+import { sessionFingerprint } from '@/security/enrollment-store';
 import { enrollmentStore } from '@/security/provisioned-secret-store';
 
 const tokenKey = 'smart-parcel.auth.v1.session';
@@ -26,17 +27,26 @@ function configure() {
     const client = createBackendClient(origin, transport);
     return { origin, controller: createLiveSession(client, store, Date.now,
       (session, profile, invalidate) => createTotpEnrollment(client, enrollmentStore, session, profile, randomUUID, invalidate),
-      (session, profile, invalidate) => createResidentData(client, session, profile, randomUUID, invalidate)), error: '' };
-  } catch (error) { return { origin: '', controller: null, error: (error as Error).message }; }
+      (session, profile, invalidate) => {
+        const noticesKey = 'smart-parcel.notices.v1.' + sessionFingerprint(JSON.stringify([origin, profile.resident.id, profile.resident.username]));
+        return createResidentData(client, session, profile, randomUUID, invalidate, Date.now, {
+          async read() {
+            const raw = await SecureStore.getItemAsync(noticesKey, options);
+            const data: unknown = raw ? JSON.parse(raw) : [];
+            return Array.isArray(data) ? data.filter((id): id is string => typeof id === 'string').slice(-32) : [];
+          },
+          async write(ids) { await SecureStore.setItemAsync(noticesKey, JSON.stringify(ids), options); },
+        });
+      }), error: '' };
+  } catch (error) { return { origin: '', controller: null, error: 'Chưa thể kết nối dịch vụ. Vui lòng liên hệ ban quản lý.' }; }
 }
 
 function useSessionStore() {
-  const [mode, setMode] = useState<'demo' | 'live'>('demo');
   const [config] = useState(configure);
   const controller = config.controller;
   const [empty] = useState({ busy: false, profile: null, error: '' });
   const live = useSyncExternalStore(controller?.subscribe ?? (() => () => {}), controller?.getSnapshot ?? (() => empty), () => empty);
-  const residentData = mode === 'live' && live.profile ? controller?.getResidentData() ?? null : null;
+  const residentData = live.profile ? controller?.getResidentData() ?? null : null;
 
   useEffect(() => {
     if (!residentData) return;
@@ -55,26 +65,21 @@ function useSessionStore() {
   }, [residentData]);
 
   useEffect(() => {
-    if (mode !== 'live' || !controller) return;
+    if (!controller) return;
     void controller.restore();
     const timer = setInterval(() => { void controller.expireIfNeeded(); }, 1000);
     const listener = AppState.addEventListener('change', (state) => {
       if (state === 'active') void controller.expireIfNeeded().then(() => controller.refresh());
     });
     return () => { clearInterval(timer); listener.remove(); };
-  }, [mode, controller]);
+  }, [controller]);
 
-  return { mode, origin: config.origin, live, configError: config.error,
+  return { origin: config.origin, live, configError: config.error,
     residentData,
-    credential: mode === 'live' && live.profile ? controller?.getCredential() ?? null : null,
-    setMode(next: 'demo' | 'live') {
-      // Mode selection exists only on the login screen, never during a Live session.
-      if (live.busy || live.profile) return;
-      setMode(next);
-    },
-    login: (username: string, password: string) => mode === 'live' ? controller?.login(username, password) : undefined,
+    credential: live.profile ? controller?.getCredential() ?? null : null,
+    login: (username: string, password: string) => controller?.login(username, password),
     logout: () => controller?.logout(),
-    refresh: () => mode === 'live' ? controller?.refresh() : undefined,
+    refresh: () => controller?.refresh(),
   };
 }
 const SessionContext = createContext<ReturnType<typeof useSessionStore> | null>(null);

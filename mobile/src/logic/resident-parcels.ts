@@ -1,3 +1,4 @@
+export const parcelReference = (id: string) => id.slice(0, 8).toUpperCase();
 export type ParcelStatus = 'CREATED' | 'DEPOSITING' | 'STORED' | 'PICKUP_PENDING' | 'COMPLETED' | 'CANCELLED' | 'EXCEPTION';
 export type ResidentParcel = { id: string; resident_id: number; requested_size: 'S' | 'M'; status: ParcelStatus; created_at: number };
 export type ParcelTransaction = { id: string; parcel_id: string; locker_id: string; kind: 'DEPOSIT' | 'PICKUP';

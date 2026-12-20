@@ -6,7 +6,12 @@ central::LineReader reader;
 std::deque<std::string> output;
 size_t offset=0;
 }
-void serial_init() { Serial.begin(115200); Serial.setTxTimeoutMs(0); }
+void serial_init() {
+    // HWCDC defaults to 256 bytes: handshake fits, Deposit RESPONSE does not.
+    // Hold two maximum JSON Lines while the existing display finishes drawing.
+    Serial.setRxBufferSize(2*(central::kMaxLine+1));
+    Serial.begin(115200); Serial.setTxTimeoutMs(0);
+}
 std::vector<central::Message> serial_poll(uint32_t now) {
     reader.tick(now); std::vector<central::Message> result;
     for (unsigned budget=0;budget<256 && Serial.available();++budget) {

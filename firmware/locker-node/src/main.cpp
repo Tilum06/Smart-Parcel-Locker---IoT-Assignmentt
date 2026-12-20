@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <esp_system.h>
 #include <memory>
+#include <WiFi.h>
 #include "espnow.h"
 #include "locker.h"
 #if __has_include("locker.local.h")
@@ -29,9 +30,10 @@ void setup() {
     }
     pwm_ready=ok;
     char boot[17];snprintf(boot,sizeof(boot),"%08lx%08lx",static_cast<unsigned long>(esp_random()),static_cast<unsigned long>(esp_random()));
-    node.reset(new locker::Node(boot,drive));
+    node.reset(new locker::Node(boot,drive,pwm_ready));
     radio_ready=espnow_init(locker_radio_config());
     Serial.printf("LOCKER_NODE PWM=%s ESP_NOW=%s boot=%s\n",ok?"READY":"ERROR",radio_ready?"READY":"DISABLED",boot);
+    Serial.printf("LOCKER_NODE STA=%s channel=%u\n",WiFi.macAddress().c_str(),locker_radio_config().channel);
 }
 void loop() {
     const auto now=millis();

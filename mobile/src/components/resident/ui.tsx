@@ -4,7 +4,6 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type Sty
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { palette as c, space } from '@/constants/resident-theme';
-import { useSession } from '@/state/session-context';
 
 import { Icon, type IconName } from './icon';
 
@@ -35,7 +34,6 @@ export function DemoBanner({ compact = false }: { compact?: boolean }) {
 }
 
 export function Screen({ children, title, subtitle, back = false, action, onRefresh, refreshing = false }: PropsWithChildren<{ title: string; subtitle?: string; back?: boolean; action?: React.ReactNode; onRefresh?: () => void; refreshing?: boolean }>) {
-  const { mode } = useSession();
   return <SafeAreaView edges={['top', 'left', 'right']} style={styles.safe}>
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[c.primary]} tintColor={c.primary} /> : undefined}>
       <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
@@ -46,7 +44,7 @@ export function Screen({ children, title, subtitle, back = false, action, onRefr
         </View>
         {action}
       </Row>
-      {mode === 'demo' ? <DemoBanner compact /> : <View style={[styles.demo, { backgroundColor: c.primarySoft }]}><Label style={{ color: c.primary, fontSize: 11, fontWeight: '800' }}>LIVE MODE · TÀI KHOẢN BACKEND</Label><Label tone="muted" style={{ fontSize: 12 }}>Trạng thái nhận hàng do backend xác nhận</Label></View>}
+
       {children}
     </ScrollView>
   </SafeAreaView>;

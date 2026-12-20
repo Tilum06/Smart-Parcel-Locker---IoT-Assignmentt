@@ -13,7 +13,7 @@ import { collectDemoParcel } from '../src/logic/parcels.ts';
 
 const id = (number) => `00000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
 const parcelId = id(1); const kioskId = id(9); const kioskCode = 'mock-kiosk-one-time-code';
-function fixture() {
+function fixture(noticePreferences) {
   let now = 1_800_000_000_000;
   const origin = 'https://resident-mvp.example.test';
   const session = { origin, token: 'mock_resident_mvp_token_not_real_001', expiresAt: now + 3_600_000 };
@@ -37,6 +37,7 @@ function fixture() {
     else if (path === '/auth/login') result = { access_token: session.token, token_type: 'bearer', expires_in: 3600 };
     else if (path === '/auth/logout') result = { status: 'logged_out' };
     else if (path === '/me/totp') result = profile.totp;
+    else if (path === '/me/totp/pickup-intent') result = { parcel_id: input.parcel_id, expires_at: now / 1000 + 120, server_time: now / 1000 };
     else if (path === '/residents') result = [resident];
     else if (path === '/rooms') result = [profile.room];
     else if (path === '/parcels') result = parcels;
@@ -67,7 +68,7 @@ function fixture() {
     return { status, url, redirected: false, json: async () => structuredClone(result) };
   };
   const client = createBackendClient(origin, transport, () => now);
-  const controller = createResidentData(client, session, profile, randomUUID, () => { invalidated++; controller.stop(); }, () => now);
+  const controller = createResidentData(client, session, profile, randomUUID, () => { invalidated++; controller.stop(); }, () => now, noticePreferences);
   const activate = async () => { controller.setActive(true); await controller.poll(); return controller; };
   return { controller, client, profile, session, calls, faults, records, activate,
     parcels: () => parcels, transactions: () => transactions, invalidated: () => invalidated,
@@ -260,16 +261,41 @@ test('Live auth owns data lifetime; logout/account switching clears notices and 
   const count = f.calls.length; await data.poll(); assert.equal(f.calls.length, count);
 });
 
-test('Demo collection stays local; polling is lifecycle-controlled and mode routes remain separated', () => {
+test('consumer routes use real data and lifecycle-controlled polling', () => {
   const f = fixture(); const demo = createDemoData();
   assert.ok(collectDemoParcel(demo.parcels, demo.parcels[0].id, '2026-12-18T12:00:00Z')[0].collectedAt);
   assert.equal(f.calls.length, 0);
   const read = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
-  assert.match(read('components/resident/mode-screen.tsx'), /mode === 'demo' \? <DemoScreen \/> : <LiveParcelScreen/);
+  assert.match(read('app/parcel/[id].tsx'), /LiveParcelScreen/);
+  assert.doesNotMatch(read('app/_layout.tsx'), /DemoProvider|useDemo/);
+  assert.doesNotMatch(read('screens/login-screen.tsx'), /Demo Mode|Live Mode|setMode/);
   assert.match(read('state/session-context.tsx'), /subscription.remove\(\)/);
   assert.match(read('state/session-context.tsx'), /setInterval\(.*residentData.poll\(\).*5000\)/);
   for (const path of ['auth/resident-data.ts', 'logic/resident-parcels.ts', 'screens/live-parcel-screen.tsx']) {
     assert.doesNotMatch(read(path), /from ['"].*(?:data\/demo|demo-totp)/);
     assert.doesNotMatch(read(path), /console\.(?:log|error|warn)\(/);
   }
+});
+
+
+test('consumer selection and read notices survive login while history requires device evidence', async () => {
+  let saved = [];
+  const notices = { read: async () => [...saved], write: async (ids) => { saved = [...ids]; } };
+  const first = fixture(notices); await first.activate();
+  assert.equal(first.controller.getSnapshot().notifications.length, 1);
+  first.controller.markRead();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(saved.length, 1);
+  first.controller.stop();
+  const next = fixture(notices); await next.activate();
+  assert.equal(next.controller.getSnapshot().notifications[0].read, true);
+  await next.controller.selectPickup(parcelId);
+  assert.equal(next.controller.getSnapshot().pickupIntent.parcel_id, parcelId);
+  assert.equal(next.calls.filter((call) => call.path === '/me/totp/pickup-intent').length, 1);
+  assert.equal(next.parcels()[0].status, 'STORED');
+  await next.kioskStartsPickup();
+  await next.controller.confirmPickup(parcelId);
+  assert.equal(pickupCompleted(next.parcels()[0], next.transactions()), false);
+  next.deviceCompletes(); await next.controller.refresh();
+  assert.equal(pickupCompleted(next.parcels()[0], next.transactions()), true);
 });

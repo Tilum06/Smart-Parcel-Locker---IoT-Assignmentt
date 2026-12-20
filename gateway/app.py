@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 import json
 import logging
 import os
+from pathlib import Path
 import threading
 import time
 
@@ -17,6 +18,29 @@ from .central_bridge import MAX_LINE_BYTES, CentralBridge
 
 
 logger = logging.getLogger(__name__)
+# ESP32-S3 HWCDC defaults to a 256-byte RX queue. A RESPONSE exceeds it,
+# while HELLO_ACK/HEARTBEAT fit. Pace 64-byte USB packets so existing firmware
+# can drain RX; even a max-size line takes <250ms, below the 500ms framer limit.
+USB_TX_CHUNK = 64
+USB_TX_GAP_SECONDS = 0.02
+
+
+def write_serial_frame(wire, data, *, pause=time.sleep):
+    frame = (json.dumps(data, separators=(',', ':'), ensure_ascii=True) + '\n').encode('utf-8')
+    if len(frame) - 1 > MAX_LINE_BYTES:
+        raise ValueError('Outgoing serial frame exceeds protocol limit')
+    started = time.monotonic()
+    chunks = 0
+    for offset in range(0, len(frame), USB_TX_CHUNK):
+        if offset:
+            pause(USB_TX_GAP_SECONDS)
+        chunk = frame[offset:offset + USB_TX_CHUNK]
+        if wire.write(chunk) != len(chunk):
+            raise OSError('Incomplete serial write')
+        chunks += 1
+    if data.get('message_type') != 'HEARTBEAT':
+        logger.info('Serial TX write bytes=%d chunks=%d elapsed_ms=%d',
+                    len(frame), chunks, int((time.monotonic() - started) * 1000))
 
 
 def serve(db, port, bearer, stop, *, serial_factory=None):
@@ -31,15 +55,14 @@ def serve(db, port, bearer, stop, *, serial_factory=None):
             wire.dtr = wire.rts = False
             wire.port = port
             wire.open()
+            logger.info('Serial opened port=%s baud=115200', port)
             with wire:
                 wire.reset_input_buffer()
 
                 def send(data):
-                    frame = (json.dumps(data, separators=(',', ':')) + '\n').encode('utf-8')
-                    if wire.write(frame) != len(frame):
-                        raise OSError('Incomplete serial write')
+                    write_serial_frame(wire, data)
 
-                bridge = CentralBridge(db, bearer, send)
+                bridge = CentralBridge(db, bearer, send, device_enabled=os.getenv('LOCKER_ENABLE_ESPNOW')=='1')
                 buffer = bytearray()
                 line_started = None
                 dropping = False
@@ -47,6 +70,7 @@ def serve(db, port, bearer, stop, *, serial_factory=None):
                     chunk = wire.read(256)
                     now = time.monotonic()
                     if line_started is not None and now - line_started > 0.5:
+                        logger.warning('Serial RX partial line timeout bytes=%d; discard through LF', len(buffer))
                         buffer.clear(); dropping = True; line_started = None
                     for byte in chunk:
                         if byte == 10:
@@ -58,6 +82,7 @@ def serve(db, port, bearer, stop, *, serial_factory=None):
                                 line_started = now
                             buffer.append(byte)
                             if len(buffer) > MAX_LINE_BYTES:
+                                logger.warning('Serial RX oversized line; discard through LF')
                                 buffer.clear(); dropping = True; line_started = None
                     bridge.tick()
         except BusinessError as exc:
@@ -65,8 +90,8 @@ def serve(db, port, bearer, stop, *, serial_factory=None):
             logger.warning('Gateway stopped: %s', exc.code)
             if exc.status == 401:
                 return  # Reauthenticate on the PC and restart; no credentials on ESP32.
-        except Exception:
-            logger.warning('Gateway disconnected; lockers unavailable')
+        except Exception as exc:
+            logger.warning('Gateway disconnected; lockers unavailable error_type=%s [details redacted]', type(exc).__name__)
         finally:
             if bridge is not None:
                 bridge.close()
@@ -74,6 +99,19 @@ def serve(db, port, bearer, stop, *, serial_factory=None):
 
 
 def create_app(database: Database | None = None):
+    transport_log = logging.getLogger('gateway')
+    transport_log.setLevel(logging.INFO)
+    if not transport_log.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(name)s %(message)s'))
+        transport_log.addHandler(handler)
+        transport_log.propagate = False
+        log_path = os.getenv('LOCKER_GATEWAY_LOG_PATH')
+        if log_path:
+            Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+            file_handler = logging.FileHandler(log_path, encoding='utf-8')
+            file_handler.setFormatter(handler.formatter)
+            transport_log.addHandler(file_handler)
     port = os.getenv('LOCKER_SERIAL_PORT')
     bearer = os.getenv('LOCKER_GATEWAY_KIOSK_TOKEN')
     if not port or not bearer:

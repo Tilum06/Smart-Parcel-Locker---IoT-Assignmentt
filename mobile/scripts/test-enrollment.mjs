@@ -337,9 +337,10 @@ test('a controller rejects a client for another backend before loading credentia
   assert.throws(() => f.controller({ ...f.session, origin: 'https://another.example.test' }), /backend khác/);
 });
 
-test('Demo and Live paths remain isolated; only the Live route can display provisioned codes', () => {
+test('consumer code screen is authenticated and never imports demo secrets', () => {
   const read = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
-  assert.match(read('app/_layout.tsx'), /guard=\{signedIn && mode === 'live'\}/);
+  assert.match(read('app/_layout.tsx'), /guard=\{signedIn\}/);
+  assert.doesNotMatch(read('app/_layout.tsx'), /DemoProvider|useDemo/);
   assert.match(read('app/totp.tsx'), /live-totp-screen/);
   assert.match(read('screens/live-totp-screen.tsx'), /credential.code\(now\)/);
   for (const file of ['auth/totp-enrollment.ts', 'security/enrollment-store.ts', 'screens/live-totp-screen.tsx']) {

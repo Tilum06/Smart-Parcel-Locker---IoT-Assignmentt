@@ -1,4 +1,3 @@
-import { parcelModeScreen } from '@/components/resident/mode-screen';
-import ParcelDetailScreen from '@/screens/parcel-detail-screen';
+import LiveParcelScreen from '@/screens/live-parcel-screen';
 
-export default parcelModeScreen(ParcelDetailScreen);
+export default function Page() { return <LiveParcelScreen />; }

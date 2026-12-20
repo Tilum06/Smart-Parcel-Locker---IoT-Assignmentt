@@ -1,24 +1,34 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, StyleSheet, TextInput, View } from 'react-native';
 
 import type { TotpEnrollment } from '@/auth/totp-enrollment';
 import { Button, Card, EmptyState, Label, Row, Screen } from '@/components/resident/ui';
 import { palette as c } from '@/constants/resident-theme';
 import { useResidentData } from '@/hooks/use-resident-data';
+import { assignedLocker, parcelReference } from '@/logic/resident-parcels';
 import { getTotpTiming } from '@/security/totp';
 import { useSession } from '@/state/session-context';
 
-export const totpStateLabels = { NOT_ENROLLED: 'Chưa đăng ký', PENDING: 'Đang chờ kích hoạt', ACTIVE: 'Đã kích hoạt', REVOKED: 'Đã thu hồi', EXPIRED: 'Đăng ký đã hết hạn' };
+export const totpStateLabels = { NOT_ENROLLED: 'Chưa thiết lập', PENDING: 'Đang thiết lập', ACTIVE: 'Đã bảo vệ', REVOKED: 'Cần thiết lập lại', EXPIRED: 'Yêu cầu đã hết hạn' };
+function securityMessage(message: string) {
+  return /credential|SecureStore|secret|PENDING|ACTIVE|backend/i.test(message)
+    ? 'Thiết lập chưa hoàn tất. Vui lòng thử lại hoặc liên hệ ban quản lý.' : message;
+}
 
-function CredentialScreen({ credential }: { credential: TotpEnrollment }) {
+function CredentialScreen({ credential, requestedParcel }: { credential: TotpEnrollment; requestedParcel?: string }) {
   const state = useSyncExternalStore(credential.subscribe, credential.getSnapshot);
+  const data = useResidentData();
+  const { live } = useSession();
   const [password, setPassword] = useState('');
+  const [settingUp, setSettingUp] = useState(false);
   const [now, setNow] = useState(Date.now);
   const [foreground, setForeground] = useState(AppState.currentState === 'active' || AppState.currentState === null);
+  const attempted = useRef('');
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | undefined;
     const stop = () => { if (timer !== undefined) clearInterval(timer); timer = undefined; };
-    const start = () => { stop(); setNow(Date.now()); timer = setInterval(() => setNow(Date.now()), 100); };
+    const start = () => { stop(); setNow(Date.now()); timer = setInterval(() => setNow(Date.now()), 250); };
     if (AppState.currentState === 'active' || AppState.currentState === null) start();
     const listener = AppState.addEventListener('change', (value) => {
       const active = value === 'active'; setForeground(active);
@@ -27,62 +37,81 @@ function CredentialScreen({ credential }: { credential: TotpEnrollment }) {
     return () => { stop(); listener.remove(); };
   }, [credential]);
 
-  const data = useResidentData();
-  const selected = data.parcels.find((item) => item.id === data.pickupIntent?.parcel_id && item.status === 'STORED');
+  const stored = data.parcels.filter((item) => item.status === 'STORED');
+  const selected = stored.find((item) => item.id === data.pickupIntent?.parcel_id);
   const selectionValid = !!selected && !!data.pickupIntent && data.pickupIntent.expires_at * 1000 > now;
   const timing = getTotpTiming(now);
+  const active = state.status.state === 'ACTIVE';
+  const consumed = active && timing.step <= Math.floor(state.status.activated_at! / 30);
   const code = foreground && selectionValid ? credential.code(now) : null;
-  const pending = state.status.state === 'PENDING';
-  const canEnroll = ['NOT_ENROLLED', 'REVOKED', 'EXPIRED'].includes(state.status.state);
-  const consumed = state.status.state === 'ACTIVE' && timing.step <= Math.floor(state.status.activated_at! / 30);
-  const expiresIn = Math.max(0, Math.ceil((state.status.pending_expires_at! * 1000 - now) / 1000));
-  function withPassword(action: (value: string) => Promise<void>) {
-    const value = password; setPassword(''); void action(value);
+  const busy = state.busy || settingUp;
+  const needsPassword = !(state.status.state === 'PENDING' && state.canActivate);
+  const requested = stored.find((item) => item.id === requestedParcel);
+  useEffect(() => {
+    const key = `${requested?.id ?? ''}:${state.status.credential_id ?? ''}`;
+    if (!requested || !active || !state.localReady || consumed || !foreground || data.actionBusy || busy) return;
+    if (selectionValid && selected?.id === requested.id) { attempted.current = key; return; }
+    if (attempted.current === key) return;
+    attempted.current = key;
+    void data.controller?.selectPickup(requested.id);
+  }, [requested, active, state.localReady, state.status.credential_id, consumed, foreground, data.actionBusy, busy, selectionValid, selected, data.controller]);
+
+  async function enable() {
+    if (busy) return;
+    const value = password; setPassword(''); setSettingUp(true);
+    try {
+      await credential.refresh();
+      let snapshot = credential.getSnapshot();
+      if (snapshot.error || snapshot.status.state === 'ACTIVE') return;
+      if (snapshot.status.state === 'PENDING' && !snapshot.canActivate && !snapshot.canRecover) {
+        await credential.cancelPending(value);
+        snapshot = credential.getSnapshot();
+        if (snapshot.error) return;
+      }
+      if (!snapshot.canActivate) await credential.enroll(value);
+      snapshot = credential.getSnapshot();
+      if (!snapshot.error && snapshot.canActivate) await credential.activate();
+    } finally { setSettingUp(false); }
   }
-  return <Screen title="TOTP của tôi" subtitle="BẢO MẬT TÀI KHOẢN CƯ DÂN" back>
-    <Card><Label tone="title">{totpStateLabels[state.status.state]}</Label><Label tone="muted">{state.status.state} · 6 chữ số · Chu kỳ 30 giây</Label>
-      {state.busy && <Label accessibilityLiveRegion="polite">Đang xử lý an toàn…</Label>}
-      {!!state.error && <Label style={{ color: c.danger }} accessibilityLiveRegion="polite">{state.error}</Label>}
-      <Button title="Đồng bộ trạng thái / thử lại" secondary icon="refresh" disabled={state.busy} onPress={() => { void credential.refresh(); }} />
-    </Card>
-    {state.status.state === 'ACTIVE' && <Card>
-      <Label tone="title">Chọn kiện trước khi xem TOTP</Label>
-      {selectionValid ? <><Label>Kiện đã chọn: {selected?.id}</Label><Label tone="muted">Lựa chọn còn hiệu lực {Math.max(0, Math.ceil((data.pickupIntent!.expires_at * 1000 - now) / 1000))} giây.</Label></>
-        : <Label tone="muted">Chọn đúng một kiện bên dưới. Kiosk không chọn thay bạn.</Label>}
-      {data.parcels.filter((item) => item.status === 'STORED').map((item) => <Button key={item.id}
-        title={`${selectionValid && selected?.id === item.id ? 'Đã chọn' : 'Chọn'}: ${item.id}`} secondary
-        disabled={data.actionBusy} onPress={() => { void data.controller?.selectPickup(item.id); }} />)}
-      {!!data.error && <Label style={{ color: c.danger }}>{data.error}</Label>}
-      {!data.parcels.some((item) => item.status === 'STORED') && <Label tone="muted">Chưa có kiện sẵn sàng nhận. Tải lại danh sách bưu kiện.</Label>}
-      {selectionValid && <>
-      <Label tone="title">Mã xác thực cho kiện đã chọn</Label>
-      <View accessible accessibilityLabel={code ? `TOTP ${code.split('').join(' ')}` : 'Chưa có mã TOTP khả dụng'} style={s.digits}>
-        {(code ?? '••••••').split('').map((digit, index) => <View style={s.digit} key={index}><Label allowFontScaling={false} style={s.number}>{digit}</Label></View>)}
-      </View>
-      <Row style={{ justifyContent: 'space-between' }}><Label tone="muted">{consumed ? 'Chờ chu kỳ tiếp theo' : 'Mã tự đổi sau'}</Label><Label style={{ fontVariant: ['tabular-nums'], fontWeight: '800', color: c.primary }}>{timing.seconds} giây</Label></Row>
-      <View style={s.track} accessibilityRole="progressbar" accessibilityLabel="Thời gian còn lại của TOTP Live" accessibilityValue={{ min: 0, max: 30, now: timing.seconds }}><View style={[s.progress, { width: `${timing.progress * 100}%` }]} /></View>
-      </>}
-      {consumed && <Label tone="muted">Chu kỳ kích hoạt đã được sử dụng. Mã sẽ hiển thị từ chu kỳ tiếp theo.</Label>}
-      {!state.localReady && !state.busy && <Label tone="muted">Thiết bị chưa có secret hợp lệ cho credential hiện tại. Backend không trả lại secret đã ACTIVE. Hãy liên hệ quản trị viên để thu hồi và thiết lập lại; không dùng mã demo thay thế.</Label>}
-      <Label tone="muted">Mã gắn với tài khoản cư dân của bạn. Bật ngày giờ tự động trên điện thoại và không chia sẻ mã này.</Label>
+
+  return <Screen title="Mã nhận hàng" subtitle="NHẬN BƯU KIỆN AN TOÀN" back>
+    {!!state.error && <Card><Label style={{ color: c.danger }} accessibilityLiveRegion="polite">{securityMessage(state.error)}</Label><Button title="Cập nhật và thử lại" secondary disabled={busy} onPress={() => { void credential.refresh(); }} /></Card>}
+    {!active && <Card>
+      <Label tone="title">{state.status.state === 'PENDING' ? 'Tiếp tục thiết lập' : 'Thiết lập mã nhận hàng'}</Label>
+      <Label tone="muted">Chỉ cần thực hiện một lần trên điện thoại này. Mã 6 số sẽ tự thay đổi mỗi 30 giây để bảo vệ bưu kiện của bạn.</Label>
+      {needsPassword && <><Label>Xác nhận mật khẩu đăng nhập</Label><TextInput accessibilityLabel="Mật khẩu xác nhận" placeholder="Nhập mật khẩu của bạn" placeholderTextColor={c.muted} value={password} onChangeText={setPassword} editable={!busy} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="current-password" maxLength={128} returnKeyType="go" onSubmitEditing={() => { if (password) void enable(); }} style={s.input} /></>}
+      {state.status.state === 'PENDING' && !state.canActivate && !state.canRecover && <Label tone="muted">Yêu cầu trước chưa hoàn tất. Xác nhận mật khẩu để thiết lập lại trên điện thoại này.</Label>}
+      <Button title={busy ? 'Đang thiết lập…' : state.status.state === 'PENDING' && needsPassword && !state.canRecover ? 'Thiết lập lại' : 'Bật mã nhận hàng'} icon="shield" disabled={busy || needsPassword && !password} onPress={() => { void enable(); }} />
+      <Label tone="muted">Mật khẩu chỉ dùng để xác nhận thao tác này và không được lưu.</Label>
     </Card>}
-    {(canEnroll || pending) && <Card>
-      <Label tone="title">{pending ? 'Hoàn tất đăng ký' : 'Kích hoạt TOTP'}</Label>
-      {pending && <><Label tone="muted">Đăng ký có hiệu lực 10 phút. Thời gian còn lại trên thiết bị: {expiresIn} giây.</Label>
-        {!state.canActivate && <Label tone="muted">Nếu vẫn ở phiên đã tạo đăng ký, nhập lại cùng mật khẩu để khôi phục. Nếu đã đổi phiên hoặc mất dữ liệu khôi phục, hãy hủy PENDING bằng mật khẩu rồi đăng ký lại.</Label>}
-        {state.canActivate && <Button title="Xác nhận kích hoạt TOTP" icon="shield" disabled={state.busy || expiresIn === 0} onPress={() => { void credential.activate(); }} />}
-      </>}
-      <Label>Mật khẩu xác nhận</Label><TextInput accessibilityLabel="Mật khẩu xác nhận TOTP" value={password} onChangeText={setPassword} editable={!state.busy} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="current-password" maxLength={128} style={s.input} />
-      {(canEnroll || state.canRecover) && <Button title={pending ? 'Khôi phục đăng ký bằng mật khẩu' : 'Đăng ký TOTP an toàn'} icon="key" disabled={state.busy || !password} onPress={() => withPassword(credential.enroll)} />}
-      {pending && <Button title="Hủy đăng ký đang chờ bằng mật khẩu" secondary disabled={state.busy || !password} onPress={() => withPassword(credential.cancelPending)} />}
-      <Label tone="muted">Secret do backend cấp và được lưu an toàn trên thiết bị. Mật khẩu chỉ dùng xác nhận thao tác, không được lưu.</Label>
-    </Card>}
-    <Label tone="muted">Tại kiosk, nhập mã phòng rồi nhập sáu chữ số ở trên. Kiện đã được chọn trên ứng dụng; kiosk không yêu cầu chọn lại. Ứng dụng chỉ hiển thị mã; kiosk mới có quyền yêu cầu mở tủ.</Label>
+    {requested && !active && <Card><Label tone="title">Kiện bạn muốn nhận</Label><Label>#{parcelReference(requested.id)} · Tủ {assignedLocker(data.transactions, requested.id) ?? 'đang cập nhật'}</Label><Label tone="muted">Sau khi thiết lập, ứng dụng sẽ chuẩn bị mã nhận cho kiện này.</Label></Card>}
+    {active && <>
+      <Card><Label tone="title">{selectionValid ? 'Bưu kiện đã chọn' : 'Chọn kiện cần nhận'}</Label>
+        {selectionValid && <><Label style={{ color: c.primary, fontWeight: '700' }}>#{parcelReference(selected!.id)} · Tủ {assignedLocker(data.transactions, selected!.id) ?? 'đang cập nhật'}</Label><Label tone="muted">Nhập mã tại tủ trong {Math.max(0, Math.ceil((data.pickupIntent!.expires_at * 1000 - now) / 1000))} giây.</Label></>}
+        {!state.localReady && <Label tone="muted">Điện thoại này chưa có mã bảo mật của tài khoản. Vui lòng liên hệ ban quản lý để thiết lập lại.</Label>}
+        {consumed && <Label style={{ color: c.primary }}>Đã thiết lập thành công. Chờ {timing.seconds} giây để bắt đầu dùng mã nhận hàng.</Label>}
+        {!stored.length && <EmptyState title="Chưa có kiện chờ nhận" body="Mã nhận hàng đã sẵn sàng. Khi có bưu kiện, hãy chọn kiện tại đây." />}
+        {stored.map((item) => <Button key={item.id} title={`${selectionValid && selected?.id === item.id ? 'Đã chọn' : 'Chọn'} #${parcelReference(item.id)} · Tủ ${assignedLocker(data.transactions, item.id) ?? 'đang cập nhật'}`} secondary disabled={data.actionBusy || busy || !state.localReady || consumed} onPress={() => { void data.controller?.selectPickup(item.id); }} />)}
+        {!!data.error && <Label style={{ color: c.danger }}>{data.error}</Label>}
+        {data.actionBusy && <Label accessibilityLiveRegion="polite">Đang chuẩn bị mã cho bưu kiện…</Label>}
+      </Card>
+      {selectionValid && <Card>
+        <Label tone="title">Mã nhận hàng của bạn</Label><Label>Căn hộ {live.profile?.room.room_code}</Label>
+        <View accessible accessibilityLabel={code ? `Mã nhận hàng ${code.split('').join(' ')}` : 'Đang chờ mã nhận hàng'} style={s.digits}>
+          {(code ?? '••••••').split('').map((digit, index) => <View style={s.digit} key={index}><Label allowFontScaling={false} style={s.number}>{digit}</Label></View>)}
+        </View>
+        <Row style={{ justifyContent: 'space-between' }}><Label tone="muted">Mã mới sau</Label><Label style={{ fontWeight: '800', color: c.primary }}>{timing.seconds} giây</Label></Row>
+        <View style={s.track} accessibilityRole="progressbar" accessibilityLabel="Thời gian còn lại của mã" accessibilityValue={{ min: 0, max: 30, now: timing.seconds }}><View style={[s.progress, { width: `${timing.progress * 100}%` }]} /></View>
+        <Label tone="muted">Tại tủ, chọn Nhận hàng rồi nhập mã phòng và 6 số ở trên. Không chia sẻ mã với người khác.</Label>
+      </Card>}
+    </>}
+    <Label tone="muted">Bật ngày giờ tự động trên điện thoại để mã luôn chính xác. Nếu tủ chưa sẵn sàng, bưu kiện vẫn được giữ nguyên và chưa được tính là đã nhận.</Label>
   </Screen>;
 }
 export default function LiveTotpScreen() {
   const { credential } = useSession();
-  return credential ? <CredentialScreen credential={credential} /> : <Screen title="TOTP của tôi" back><EmptyState title="Cần đăng nhập Live" body="Vui lòng đăng nhập tài khoản cư dân để quản lý TOTP." /></Screen>;
+  const { parcelId } = useLocalSearchParams<{ parcelId?: string }>();
+  return credential ? <CredentialScreen credential={credential} requestedParcel={typeof parcelId === 'string' ? parcelId : undefined} /> : <Screen title="Mã nhận hàng" back><EmptyState title="Vui lòng đăng nhập" body="Đăng nhập tài khoản cư dân để tiếp tục." /></Screen>;
 }
 const s = StyleSheet.create({
   input: { minHeight: 54, borderWidth: 1, borderColor: c.border, borderRadius: 14, paddingHorizontal: 16, color: c.ink, backgroundColor: c.background, fontSize: 16 },

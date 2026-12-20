@@ -120,3 +120,66 @@ def test_central_serial_real_backend_waiting_no_device_success(live, monkeypatch
     with pytest.raises(BusinessError, match='central_offline'):
         bridge.tick()
     bridge.close()
+
+
+def test_deposit_response_survives_hwcdc_256_byte_rx(live, caplog):
+    """Model HWCDC's silent ISR tail drop while the display occupies the loop."""
+    import logging
+    from gateway.app import write_serial_frame, USB_TX_GAP_SECONDS
+
+    class HwCdc:
+        def __init__(self):
+            self.fifo = bytearray()
+            self.line = bytearray()
+            self.frames = []
+            self.dropped = 0
+            self.gaps = []
+
+        def write(self, chunk):
+            room = 256 - len(self.fifo)
+            self.fifo.extend(chunk[:room])
+            self.dropped += max(0, len(chunk) - room)
+            return len(chunk)  # Host write success is not an ESP32 RX acknowledgement.
+
+        def drain(self):
+            self.line.extend(self.fifo)
+            self.fifo.clear()
+            while b'\n' in self.line:
+                line, _, rest = self.line.partition(b'\n')
+                self.line = bytearray(rest)
+                self.frames.append(json.loads(line))
+
+        def pause(self, duration):
+            self.gaps.append(duration)
+            self.drain()
+
+    caplog.set_level(logging.INFO, logger='gateway')
+    usb = HwCdc()
+    bridge = CentralBridge(live.db, live.tokens['kiosk'],
+                           lambda msg: write_serial_frame(usb, msg, pause=usb.pause))
+    def receive(kind, payload, sequence, request):
+        msg = dict(protocol_version=1, message_type=kind, source_node_id=1, target_node_id=0,
+                   request_id=request, transaction_id='', locker_id='', boot_id='1234567890abcdef',
+                   sequence=sequence, payload=payload)
+        bridge.receive((json.dumps(msg) + '\n').encode())
+        usb.drain()
+
+    receive('HELLO', {}, 1, 'hello1')
+    for sequence, phone, expected in [(2, '0000000001', 'WAITING_DEVICE'),
+                                       (3, '9999999999', 'REJECTED')]:
+        request = '1234567890abcdef-' + str(sequence + 1000)
+        receive('REQUEST', {'operation': 'DEPOSIT', 'room_code': '001',
+                            'recipient_phone': phone, 'parcel_size': 'S'}, sequence, request)
+        response = usb.frames[-1]
+        assert response['request_id'] == request and response['payload']['status'] == expected
+        burst = (json.dumps(response, separators=(',', ':')) + '\n').encode()
+        assert len(burst) > 256
+        old = HwCdc(); old.write(burst); old.drain()
+        assert old.dropped > 0 and old.frames == []  # Reproduce the pre-fix loss.
+    assert usb.dropped == 0
+    assert usb.gaps and all(gap == USB_TX_GAP_SECONDS for gap in usb.gaps)
+    assert 'Serial RX kind=REQUEST' in caplog.text and 'Serial TX kind=RESPONSE' in caplog.text
+    assert 'status=WAITING_DEVICE code=DEVICE_OFFLINE' in caplog.text
+    assert '0000000001' not in caplog.text and '9999999999' not in caplog.text
+    assert live.tokens['kiosk'] not in caplog.text
+    assert bridge.sequence > 0

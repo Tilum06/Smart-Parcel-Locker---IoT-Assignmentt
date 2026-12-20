@@ -42,7 +42,7 @@ int main() {
     assert(app.screen()==Screen::Access && app.take_radio().empty());
     gateway("COMMAND","{\"action\":\"UNLOCK\",\"node_boot_id\":\"stale\"}","stale","tx1","L01");
     assert(app.take_radio().empty());
-    gateway("COMMAND","{\"action\":\"UNLOCK\",\"node_boot_id\":\"node0001\"}","unlock1","tx1","L01");
+    gateway("COMMAND","{\"action\":\"UNLOCK\",\"node_boot_id\":\"node0001\",\"deadline_ms\":\"3600\"}","unlock1","tx1","L01");
     commands=app.take_radio();assert(commands.size()==1);const auto unlock=wire(commands[0]);
     node.command(unlock,1600);replies=drain(1600);
     assert(replies.size()==2 && replies[0].type=="ACK" && replies[1].type=="COMMAND_RESULT");
@@ -56,28 +56,44 @@ int main() {
     node.sample(0,false,2200);node.sample(0,true,2300);node.sample(0,true,2340);drain(2340);
     node.sample(0,true,3300);assert(moves==1); // No auto-lock before Gateway confirmation.
     gateway_now=3300;keys("#");assert(app.screen()==Screen::Closing);
-    gateway("COMMAND","{\"action\":\"LOCK\",\"node_boot_id\":\"node0001\"}","lock1","tx1","L01");
+    gateway("COMMAND","{\"action\":\"LOCK\",\"node_boot_id\":\"node0001\",\"deadline_ms\":\"5300\"}","lock1","tx1","L01");
     commands=app.take_radio();assert(commands.size()==1);
     // Restore monotonic Central sequence after the deliberate replay probe.
     commands[0].sequence=unlock.sequence+101;
-    node.command(wire(commands[0]),3300);replies=drain(3300);
+    node.command(wire(commands[0]),3300);node.sample(0,true,3800);replies=drain(3800);
     assert(replies.size()==2 && field(replies[1],"result")=="LOCK_APPLIED");
     assert(moves==2 && duty[0]==locker::kLockDuty);
-    node.sample(0,false,3400);replies=drain(3400);
+    node.sample(0,false,3900);replies=drain(3900);
     assert(duty[0]==0 && replies[0].type=="ERROR" && app.screen()==Screen::Error);
     forwarded=false;for(const auto& m:app.take_serial()) if(m.type=="ERROR" && m.source==2) forwarded=true;
     assert(forwarded); // Async contact-loss error survives after COMMAND_RESULT.
     // Independent L02 read-only status and boot/door guards.
     Message second=unlock;second.sequence+=200;second.request="s2";second.locker="L02";second.transaction="tx2";
     second.payload="{\"action\":\"GET_STATUS\",\"central_boot_id\":\"central0001\"}";
-    node.command(wire(second),3500);replies=node.take();assert(replies.size()==2 && replies[1].locker=="L02");wire(replies[1]);
+    node.command(wire(second),4000);replies=node.take();assert(replies.size()==2 && replies[1].locker=="L02");wire(replies[1]);
     second.sequence++;second.request="badboot";second.payload="{\"action\":\"UNLOCK\",\"central_boot_id\":\"central0001\",\"node_boot_id\":\"oldnode\"}";
-    node.command(wire(second),3500);assert(node.take()[0].type=="ERROR" && moves==2);
-    second.sequence++;second.request="u2";second.payload="{\"action\":\"UNLOCK\",\"central_boot_id\":\"central0001\",\"node_boot_id\":\"node0001\"}";
-    node.command(wire(second),3500);replies=node.take();assert(replies.size()==2 && moves==3 && duty[1]==locker::kUnlockDuty);
-    second.sequence++;second.request="lock-open";second.payload="{\"action\":\"LOCK\",\"central_boot_id\":\"central0001\",\"node_boot_id\":\"node0001\"}";
-    node.sample(1,false,3600);node.sample(1,false,3640);node.take();
-    node.command(wire(second),3640);assert(node.take()[0].type=="ERROR" && moves==3);
-    node.sample(1,false,63500);node.take();assert(duty[1]==0 && moves==3);
+    node.command(wire(second),4000);assert(node.take()[0].type=="ERROR" && moves==2);
+    second.sequence++;second.request="u2";second.payload="{\"action\":\"UNLOCK\",\"central_boot_id\":\"central0001\",\"node_boot_id\":\"node0001\",\"deadline_ms\":\"6000\"}";
+    node.command(wire(second),4000);replies=node.take();assert(replies.size()==2 && moves==3 && duty[1]==locker::kUnlockDuty);
+    second.sequence++;second.request="lock-open";second.payload="{\"action\":\"LOCK\",\"central_boot_id\":\"central0001\",\"node_boot_id\":\"node0001\",\"deadline_ms\":\"6000\"}";
+    node.sample(1,false,4100);node.sample(1,false,4140);node.take();
+    node.command(wire(second),4140);assert(node.take()[0].type=="ERROR" && moves==3);
+    node.sample(1,false,64000);node.take();assert(duty[1]==0 && moves==3);
+    // A lost contact during the 500ms lock settling interval must never report LOCK_APPLIED.
+    uint16_t settling=0;
+    locker::Node guarded("newnode",[&](unsigned,uint16_t value){settling=value;return true;});
+    guarded.sample(0,true,0);guarded.sample(0,true,1000);
+    Message probe=unlock;probe.sequence=1;probe.request="bind";probe.transaction="";
+    probe.payload="{\"action\":\"GET_STATUS\",\"central_boot_id\":\"central0001\"}";
+    guarded.command(wire(probe),1000);guarded.take();
+    probe.sequence++;probe.request="fresh-unlock";probe.transaction="guardtx";
+    probe.payload="{\"action\":\"UNLOCK\",\"central_boot_id\":\"central0001\",\"node_boot_id\":\"newnode\",\"deadline_ms\":\"3200\"}";
+    guarded.command(wire(probe),1200);guarded.take();
+    guarded.sample(0,false,1300);guarded.sample(0,false,1340);guarded.sample(0,false,1800);
+    guarded.sample(0,true,1900);guarded.sample(0,true,1940);guarded.sample(0,true,2900);guarded.take();
+    probe.sequence++;probe.request="fresh-lock";
+    probe.payload="{\"action\":\"LOCK\",\"central_boot_id\":\"central0001\",\"node_boot_id\":\"newnode\",\"deadline_ms\":\"4900\"}";
+    guarded.command(wire(probe),2900);auto settlingAck=guarded.take();assert(settlingAck.size()==1 && settlingAck[0].type=="ACK");
+    guarded.sample(0,false,3000);auto lost=guarded.take();assert(settling==0 && lost.size()==1 && lost[0].type=="ERROR");
     std::cout<<"PASS ESP-NOW smoke: shared codec, PING/STATUS, L01/L02, USB forwarding, Gateway-only unlock, replay/boot/door guards, timeout/contact loss\n";
 }
