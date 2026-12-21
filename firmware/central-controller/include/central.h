@@ -5,7 +5,7 @@
 #include <vector>
 namespace central {
 enum class Screen { Home, Room, Phone, Size, Review, Pickup, Waiting,
-                    Access, Closing, Complete, Error, Diagnostics };
+                    Access, Closing, Complete, Error, Diagnostics, Debug };
 enum class ViewTone { Normal, Loading, Success, Error };
 struct View {
     std::string title;
@@ -54,6 +54,18 @@ class Central {
     std::vector<Message> serial_,radio_;
     std::vector<Pending> pending_;
     std::vector<Command> ledger_;
+    struct DebugSlot {
+        std::string door="UNKNOWN",servo="UNKNOWN",transaction,unlock_request,lock_request;
+        uint32_t seen=0,uptime=0,closed_ms=0;
+        bool ready=false,valid=false,active=false,opened=false,busy=false;
+    };
+    std::array<DebugSlot,2> debug_{};
+    unsigned debug_locker_=0;
+    std::string debug_notice_="Waiting for Node status";
+    std::string relock_request_,relock_transaction_,relock_locker_,relock_notice_;
+    bool relock_busy_=false;
+    void relock(uint32_t now);
+    void debug_command(bool unlock,uint32_t now);
     std::string id();
     void emit(const char* type,const std::string& payload,const std::string& request="");
     void fail(const std::string& reason);

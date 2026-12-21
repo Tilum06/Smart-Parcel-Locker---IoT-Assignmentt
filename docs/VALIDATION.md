@@ -2,6 +2,8 @@
 
 Kiểm tra ngày **22/12/2026**, trên Windows. Giữ chức năng hiện có; không sửa runtime hoặc thay kỳ vọng test chỉ để đạt PASS trong đợt dọn repo.
 
+## Trước khi merge main
+
 | Kiểm tra | Kết quả |
 |---|---|
 | PlatformIO `central_yolo_uno_s3` | Build thành công |
@@ -42,3 +44,20 @@ Lần Backend trước được đưa vào báo cáo Word là **477 passed, 3 fa
 - Sau Central reset vẫn cần reset Node để ghép boot mới; ngăn lỗi cần kiểm tra rồi reconcile bằng CLI.
 
 Các test Backend dùng database tạm và fake device/transport. Host C++ không giao tiếp ESP32. Công cụ `filming/` chỉ trình diễn giao diện/quy trình; không phải minh chứng phần cứng hoặc TOTP thật.
+
+## Sau khi ghép main
+
+Giữ schema v4/RPC quản trị của bản bàn giao và các sửa đổi có sẵn trên main: timeout cửa 5 phút, RECOVER_LOCK, chẩn đoán cục bộ và bộ đệm USB RX lớn hơn. Các xung đột được giải quyết để hai đường quản trị/khôi phục cùng hoạt động; không thay kỳ vọng hoặc bỏ test lỗi.
+
+| Kiểm tra bản merge | Kết quả |
+|---|---|
+| PlatformIO Central thường, Central trình diễn, Locker Node | Cả 3 target build thành công |
+| Central `--admin-control`, `--filming`, `--debug` | Cả 3 suite PASS |
+| Locker protocol smoke | PASS, gồm maintenance không transaction, chống replay, timeout 5 phút và recovery/contact loss |
+| Central host mặc định | Vẫn dừng ở `FAIL Missing request` |
+| Mobile lint/typecheck | 0 lỗi lint (1 warning như cũ); typecheck thành công |
+| `pytest backend/tests tests/test_filming.py -q` | **509 passed, 18 failed / 527 test**, 181,97 giây |
+
+Bản merge giữ thêm các adapter và test từ main, nên số ca khác lần trước. Ba lỗi schema/kỳ vọng Gateway nêu trên vẫn còn. Thêm 15 ca trong `test_serial_gateway.py` không đạt: 14 ca vẫn theo luồng legacy chọn kiện tại kiosk, chưa chuẩn bị pickup intent từ App; một ca worker vẫn dùng frame `kind` của adapter cũ trong khi worker dùng contract Central. Đây là các test/adapter được giữ từ main, không phải đường chạy chính `run-demo.ps1`. Chưa sửa các phần legacy trong phạm vi merge này.
+
+Ca cạnh tranh chọn kiện đã pass trong lần này nhưng từng không đạt ở lần trước; chưa coi đây là lỗi đã được xử lý. Bộ test tổng thể **chưa xanh**. Các bộ kiểm thử mới được giữ nguyên và kết quả được ghi đúng như thực chạy.

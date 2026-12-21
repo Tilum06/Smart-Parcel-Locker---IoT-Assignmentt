@@ -16,10 +16,11 @@ if not json_headers.exists():
     sys.exit("Build the PlatformIO environment first to resolve ArduinoJson 6.21.5.")
 admin_suite = sys.argv[1:] == ['--admin-control']
 filming_suite = sys.argv[1:] == ['--filming']
-if sys.argv[1:] and not (admin_suite or filming_suite):
-    sys.exit('Usage: run_host_tests.py [--admin-control|--filming]')
-test_name = 'test_filming' if filming_suite else 'test_admin_control' if admin_suite else 'test_central'
-log_path = out / ('admin-tests.log' if admin_suite else 'host-tests.log')
+debug_suite = sys.argv[1:] == ['--debug']
+if sys.argv[1:] and not (admin_suite or filming_suite or debug_suite):
+    sys.exit('Usage: run_host_tests.py [--admin-control|--filming|--debug]')
+test_name = 'test_debug' if debug_suite else 'test_filming' if filming_suite else 'test_admin_control' if admin_suite else 'test_central'
+log_path = out / (test_name + '.log')
 exe = out / (test_name + ('.exe' if os.name == 'nt' else ''))
 command = [compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
            "-I" + str(project / "include"), "-I" + str(json_headers),

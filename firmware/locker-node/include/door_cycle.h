@@ -1,4 +1,4 @@
-// Reused unchanged from tests/locker-dual at fd44cc0 (origin/feat/embedded).
+// Door debounce/cycle reused from tests/locker-dual; operation window is 5 minutes.
 #pragma once
 #include <stdint.h>
 
@@ -11,7 +11,7 @@ struct DoorCycle {
     static constexpr uint32_t debounceMs = 40;
     static constexpr uint32_t openMs = 500;
     static constexpr uint32_t closeMs = 1000;
-    static constexpr uint32_t timeoutMs = 60000;
+    static constexpr uint32_t timeoutMs = 300000;
     Door raw = Door::Unknown;
     Door stable = Door::Unknown;
     Phase phase = Phase::Idle;

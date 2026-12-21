@@ -1,5 +1,7 @@
 # Gateway PC — T08
 
+Entrypoint bàn giao là `backend.run_demo` với `gateway/engine.py` và `gateway/runtime.py`. Bản merge giữ các adapter `app.py`, `bridge.py`, `central_bridge.py`, `central_device.py` và `run-gateway.ps1` vốn có trên main để bảo toàn khả năng tương thích/kiểm thử. Không chạy hai launcher cùng giữ một cổng Serial.
+
 **Cách chạy hiện tại:** từ root dùng `./run-demo.ps1` để chạy Backend schema v4 và
 Gateway chung một tiến trình, COM10, database cũ có backup. Xem [DEMO](../DEMO.md).
 Các lệnh cài đặt/Uvicorn thủ công bên dưới dành cho cấu hình chi tiết.

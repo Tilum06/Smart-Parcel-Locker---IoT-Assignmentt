@@ -33,7 +33,8 @@ void Node::sample(unsigned i,bool closed,uint32_t now) {
     // Allow the existing lock PWM to settle; contact loss cuts PWM before result.
     if(s.lock_pending && now-s.lock_at>=500 && s.door.canLock(now)) {
         s.lock_pending=false;
-        reply(s.context,"COMMAND_RESULT",pair("action","LOCK")+","+pair("result","LOCK_APPLIED")+","+pair("door","CLOSED"));
+        const auto action=central::field(s.context,"action");
+        reply(s.context,"COMMAND_RESULT",pair("action",action)+","+pair("result",action+"_APPLIED")+","+pair("door","CLOSED"));
     }
 }
 void Node::command(const central::Message& m,uint32_t now) {
@@ -56,10 +57,10 @@ void Node::command(const central::Message& m,uint32_t now) {
         return;
     }
     auto error=[&](const char* code) { reply(m,"ERROR",pair("action",action)+","+pair("code",code)); };
-    // Empty transaction is the Central's idle-only ADMIN maintenance path.
-    // The trusted Central authorizes that path; parcel commands retain their transaction.
+    // Empty transaction identifies Backend-authorized maintenance through Central.
+    // Local recovery retains its own transaction and cannot use this exception.
     const bool maintenance=m.transaction.empty();
-    if(field(m,"node_boot_id")!=boot_) return error("BOOT_OR_TRANSACTION");
+    if(field(m,"node_boot_id")!=boot_ || (maintenance && action=="RECOVER_LOCK")) return error("BOOT_OR_TRANSACTION");
     const auto deadline=field(m,"deadline_ms");
     if(deadline.empty() || deadline.size()>10 || !std::all_of(deadline.begin(),deadline.end(),[](char c){return c>='0'&&c<='9';})) return error("INVALID_DEADLINE");
     const auto expiry=strtoull(deadline.c_str(),nullptr,10);
@@ -69,11 +70,15 @@ void Node::command(const central::Message& m,uint32_t now) {
     if(std::find(ledger_.begin(),ledger_.end(),m.request)!=ledger_.end()) return error("DUPLICATE_COMMAND");
     if(ledger_.size()>=64) return error("COMMAND_CAPACITY");
     const auto intent=(maintenance?m.request:m.transaction)+":"+m.locker+":"+action;
-    if(std::find(actions_.begin(),actions_.end(),intent)!=actions_.end()) return error("DUPLICATE_INTENT");
-    actions_.push_back(intent);
+    const bool recovery=action=="RECOVER_LOCK";
+    if(!recovery && std::find(actions_.begin(),actions_.end(),intent)!=actions_.end()) return error("DUPLICATE_INTENT");
+    if(!recovery) actions_.push_back(intent);
     ledger_.push_back(m.request); // Failed/uncertain commands cannot be replayed.
     if(!s.door.canLock(now)) return error("NEED_CLOSED_1S");
-    if(action=="UNLOCK") {
+    if(recovery) {
+        // Close-only recovery never invents a door cycle or ordinary completion.
+        s.door.cancel();s.awaiting_lock=false;s.lock_pending=false;
+    } else if(action=="UNLOCK") {
         if(s.awaiting_lock || s.lock_pending || s.door.phase!=Phase::Idle) return error("CYCLE_ACTIVE");
         if(!s.door.begin(now)) return error("CYCLE_ACTIVE");
     } else if(!s.awaiting_lock || !s.opened || s.context.transaction!=m.transaction) return error("NEED_DOOR_CYCLE");

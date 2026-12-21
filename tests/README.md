@@ -10,6 +10,7 @@ Từ repo root, sau khi cài dependency:
 python firmware/central-controller/tools/run_host_tests.py
 python firmware/central-controller/tools/run_host_tests.py --admin-control
 python firmware/central-controller/tools/run_host_tests.py --filming
+python firmware/central-controller/tools/run_host_tests.py --debug
 python firmware/locker-node/tools/run_protocol_smoke.py
 ```
 
