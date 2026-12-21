@@ -1,6 +1,7 @@
 """One PC application. No database writes occur at import time."""
 import os
 import sqlite3
+import asyncio
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 from fastapi import FastAPI, Request
@@ -19,9 +20,19 @@ def create_app(database: Database | None = None) -> FastAPI:
         # Liveness never survives process restart. Do not replay pending commands.
         with db.write() as conn:
             conn.execute('UPDATE lockers SET online=0')
-        yield
+        gateway = None
+        if os.getenv('LOCKER_GATEWAY_ENABLED', '0') == '1':
+            from gateway.runtime import Config, Runtime
+            gateway = Runtime(db, Config.from_env())
+            gateway.start()
+        app.state.gateway = gateway
+        try:
+            yield
+        finally:
+            if gateway is not None:
+                await asyncio.to_thread(gateway.stop)
 
-    app = FastAPI(title='Smart Parcel Locker Phase 1', version='1.0.0', lifespan=lifespan)
+    app = FastAPI(title='Smart Parcel Locker', version='3.0.0', lifespan=lifespan)
     app.state.db = db
 
     @app.exception_handler(BusinessError)

@@ -85,3 +85,13 @@ Desktop.ini
 # Git sync review: local editor settings and Office lock files
 .vscode/
 ~$*
+
+# Local worktrees, archived drafts and report authoring intermediates
+/.worktrees/
+/.local-archive/
+/docs/report-drive/
+/docs/report-evidence/
+/docs/report-logs/
+/docs/report-work/
+/docs/images/
+/docs/bao-cao/

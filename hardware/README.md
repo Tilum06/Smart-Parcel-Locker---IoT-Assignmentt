@@ -5,7 +5,7 @@ Thiết kế mục tiêu: hai Yolo UNO ESP32-S3, Central ID 1 và Locker Node ID
 | Linh kiện | Số lượng | Ghi chú |
 |---|---:|---|
 | Yolo UNO ESP32-S3 | 2 | Central + Locker Node |
-| ST7789 SPI 240×240 | 1 | LVGL trên Central |
+| ST7789 SPI 240×240 | 1 | Adafruit GFX trên Central |
 | Keypad ma trận 4×4 | 1 | Thụ động, xác minh thứ tự R/C |
 | MG90S 5V 180° | 2 | Mỗi ngăn một servo + chốt cơ khí |
 | MC-38 NC | 2 | Cảm biến cửa, không phải cảm biến chốt/kiện |

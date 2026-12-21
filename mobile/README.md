@@ -1,17 +1,21 @@
-# Resident Mobile App — MVP v2.1
+# Resident Mobile App
 
-**Planned trên feat/embedded:** thư mục này chỉ chứa tài liệu. Expo/React Native starter dùng Expo Router nằm trên branch feat/resident-mobile-app; source Mobile và package.json không được đưa vào commit tài liệu Embedded.
+Expo SDK 58 / React Native, dùng Expo Router. App Live kết nối Backend bằng HTTPS: đăng nhập, enrollment/kích hoạt TOTP, xem kiện/lịch sử/thông báo, chọn kiện STORED và tạo pickup intent. Người nhận nhập phòng/mã sáu số tại kiosk; thiết bị và Backend quyết định kết quả.
 
-## Luồng mục tiêu
+```powershell
+npm ci
+# Cấu hình EXPO_PUBLIC_BACKEND_URL theo .env.example.
+npm start
+```
 
-1. Cư dân đăng nhập, xem danh sách kiện của mình và chọn kiện cần nhận.
-2. App yêu cầu Backend cấp PIN **6 chữ số**, giữ số 0 đầu, TTL **30 giây**.
-3. App hiển thị mã/countdown; người nhận nhập mã trên keypad kiosk.
-4. Central chuyển mã tới Backend; Backend kiểm owner/parcel/expiry/kiosk scope, tiêu thụ một lần atomic với tạo giao dịch/UNLOCK intent.
-5. Người nhận lấy hàng, đóng cửa và xác nhận; App theo dõi kết quả Backend khi đủ evidence.
+URL Backend phải truy cập được từ điện thoại và có chứng chỉ HTTPS được tin cậy. Các biến EXPO_PUBLIC được đóng gói vào App; chỉ đặt URL công khai ở đây. Secret/token Backend và radio không đưa vào cấu hình App.
 
-Countdown chỉ hỗ trợ UI, Backend quyết định hiệu lực. Không log mã/token hoặc đặt vào URL; không TOTP offline; Backend không phản hồi thì không mở. App không trực tiếp điều khiển servo.
+```powershell
+npm run lint
+npm run typecheck
+npm test
+```
 
-**API PIN chưa triển khai.** Phase 1 trên branch này vẫn dùng KIOSK tạo opaque code và RESIDENT gửi session_id/code qua API pickup. Cần chốt API PIN/confirmation kiosk trước tích hợp. [Interfaces](../docs/INTERFACES.md), [Phase 1](../docs/BACKEND_PHASE1.md).
+Thông báo được cập nhật khi mở ứng dụng, chưa có push notification. Các dữ liệu demo/kiểm thử được giữ để kiểm tra giao diện, không thay dữ liệu Live. Công cụ trình diễn riêng xem [filming](../filming/README.md); không dùng làm bằng chứng thiết bị thật.
 
-Member 1 phụ trách Mobile/API theo [phân công đề xuất](../docs/ROADMAP.md). Việc chạy starter/lint/typecheck thực hiện ở checkout Mobile có source và theo hướng dẫn của branch đó; không chạy lệnh Expo tại worktree tài liệu này.
+[Chạy toàn hệ thống](../DEMO.md), [kết quả kiểm thử](../docs/VALIDATION.md).

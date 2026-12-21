@@ -1,6 +1,15 @@
+> Tham chiếu kế hoạch/contract ban đầu; phần mô tả PIN hoặc trạng thái triển khai cũ được thay bởi [đặc tả hiện tại](PROJECT_SPEC.md). Kết quả thực tế xem [VALIDATION](VALIDATION.md).
+
 # Interfaces — MVP v2.1
 
 Transport và PIN v2.1 là **Planned/DRAFT**, chưa phải wire contract đã kiểm chứng. REST API có source hiện tại được mô tả riêng tại [BACKEND_PHASE1](BACKEND_PHASE1.md).
+
+**Cập nhật T08:** [Gateway](../gateway/README.md) đã hiện thực adapter theo ứng viên
+[central-v1](../firmware/central-controller/CONTRACT.md), telemetry và RPC MQTT hai
+chiều trong cùng FastAPI, kèm test transport giả. Các bảng DRAFT bên dưới giữ bối
+cảnh thiết kế; wire chạy thử hiện tại theo central-v1 và hướng dẫn Gateway. Chưa
+Verified phần cứng/CoreIoT; chưa hiện thực API PIN nhận hàng v2.1. Không sửa contract
+Node hoặc tự bật radio từ Gateway. Adapter mặc định tắt qua cấu hình môi trường.
 
 ## Các chặng giao tiếp
 
@@ -69,6 +78,6 @@ Chưa đặt tên endpoint mới như thể đã triển khai. Trước sửa AP
 
 ## Tham số chưa chốt
 
-MAC, channel, packet serialization, timeout, retry, deduplication và bảo vệ ESP-NOW phải được cả hai thống nhất. Channel 6/broadcast/không mã hóa trong test hiện có là cấu hình thí nghiệm, không được kế thừa thành policy MVP. Chốt nguồn thời gian/gateway timestamp và chống replay trước khi nhận evidence thật. [DECISIONS](DECISIONS.md).
+MAC, channel, packet serialization, timeout, retry, deduplication và bảo vệ ESP-NOW phải được cả hai thống nhất. Channel 6/broadcast/không mã hóa trong test hiện có là cấu hình thí nghiệm, không được kế thừa thành policy MVP. Chốt nguồn thời gian/gateway timestamp và chống replay trước khi nhận evidence thật. [DECISIONS](PROJECT_SPEC.md).
 
 Telemetry schema/CoreIoT mapping là Planned; không chứa SĐT, mã phòng, PIN, password, token hoặc verifier. CoreIoT không cấp quyền mở tủ độc lập Backend.

@@ -1,0 +1,3 @@
+# Optional hardware/cloud dependencies in addition to backend/requirements.txt
+pyserial==3.5
+paho-mqtt>=2.1,<3

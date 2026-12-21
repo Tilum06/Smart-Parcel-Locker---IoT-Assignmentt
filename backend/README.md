@@ -1,11 +1,25 @@
-# Backend — FastAPI + SQLite, mục tiêu MVP v2.1
+# Backend — FastAPI + SQLite
 
-**Implemented Phase 1:** auth/role/ownership, cư dân/phòng, SQLite migration/seed, allocation atomic L01=S/L02=M, durable command intent, idempotency, state/evidence và tests. Setup Windows, API thật, giới hạn và kết quả kiểm chứng có ngày tại [BACKEND_PHASE1](../docs/BACKEND_PHASE1.md). Simulator cục bộ: [hướng dẫn riêng](demo/README.md).
+Backend quyết định xác thực, quyền cư dân/kiosk/admin, chọn ngăn và trạng thái giao dịch. Gateway chạy trong FastAPI lifespan; một worker quản lý Serial/MQTT.
 
-Backend chịu trách nhiệm nghiệp vụ, authentication, authorization, cấp ngăn, lưu dữ liệu và giao dịch. Best-fit S ưu tiên L01, có thể L02; M chỉ L02; không cấp ngăn offline/lỗi/đang dùng/unknown. Backend/Gateway là module trong cùng ứng dụng Python, không đổi kiến trúc hiện có.
+Chạy từ root bằng `./run-demo.ps1`; [hướng dẫn cấu hình và dữ liệu](../DEMO.md). Database hiện tại dùng **schema v4**; migration tiến có backup, không hạ schema hoặc reset dữ liệu để trình diễn.
 
-**Planned v2.1:** Resident Mobile App yêu cầu PIN 6 chữ số/30 giây, giữ 0 đầu; keypad kiosk nhận PIN và chuyển Backend. Backend kiểm owner/parcel/expiry/kiosk scope, chống collision phiên active, giới hạn sai/rate limit, tiêu thụ atomic với tạo PICKUP/UNLOCK intent. Không plaintext lâu dài/log, không mở khi Backend mất phản hồi, không TOTP offline. API/confirm kiosk/verifier và migration cần thiết kế tiếp theo, chưa có source.
+## Module
 
-Phase 1 hiện vẫn dùng **kiosk tạo opaque code → resident gửi code qua API**. Không thể chỉ đổi UI rồi gọi đó là PIN v2.1; [so sánh contract](../docs/INTERFACES.md). Production seed offline; chưa có Serial/MQTT/ESP-NOW adapter thật.
+- `api.py`, `auth.py`: API cư dân, phòng, đơn hàng, quyền truy cập.
+- `totp*.py`, `security.py`, `kiosk*.py`: enrollment/kích hoạt TOTP, pickup intent, xác thực và grant cho kiosk; App Live yêu cầu HTTPS.
+- `db.py`, `services.py`, `devices.py`, `state.py`: reserve atomic, durable intent, evidence và lifecycle.
+- `admin_control.py`: RPC bảo trì ngăn trống có kiểm quyền/điều kiện.
+- `reconcile.py`, `manage.py`: khôi phục gửi hàng lỗi sau kiểm tra vật lý; xem [quy trình](../docs/MANUAL_RECONCILE.md).
+- `run_demo.py`: launcher Backend/Gateway, giữ dữ liệu hiện tại.
+- `demo/`: simulator phát triển riêng, không dùng làm bằng chứng phần cứng.
 
-Hoàn tất cần confirmation + OPEN→CLOSED đúng phiên + CLOSED mới (Phase 1: 10 giây) + LOCK_APPLIED đúng command, không lỗi/offline/unknown. Không latch sensor; LOCK_APPLIED chỉ kết quả điều khiển servo, không chứng minh chốt gài. Không HTTP sensor evidence giả trong production; giữ reservation khi lỗi/restart. [Kiến trúc](../docs/ARCHITECTURE.md).
+S ưu tiên L01 rồi L02; M chỉ L02. Không cấp ngăn offline/lỗi/đang dùng/UNKNOWN. Hoàn tất cần confirmation + OPEN→CLOSED đúng phiên + CLOSED còn mới + LOCK_APPLIED đúng lệnh. ACK không đồng nghĩa servo đã chạy; kết quả servo không chứng minh chốt cơ khí đã gài.
+
+## Kiểm thử
+
+```powershell
+.venv\Scripts\python.exe -m pytest backend/tests -q
+```
+
+Kết quả và các lỗi đã biết: [VALIDATION](../docs/VALIDATION.md). [Tài liệu Phase 1](../docs/BACKEND_PHASE1.md) chỉ mô tả phiên bản lịch sử/API cũ.

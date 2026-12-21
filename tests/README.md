@@ -1,19 +1,31 @@
-# Kiểm thử — MVP v2.1
+# Kiểm thử
 
-> **Phạm vi branch:** feat/embedded kế thừa origin/feat/demo-simulator tại fa1c26b. Các nhận xét về Expo starter và firmware test bên dưới được quan sát ở workspace gốc feat/resident-mobile-app (firmware test còn untracked); các source đó không được đưa vào branch tài liệu này.
+## Phần mềm
 
-[Test plan](../docs/TEST_PLAN.md) là kế hoạch hiện hành: hai Yolo UNO ESP32-S3, L01=S/L02=M, hai MG90S và hai MC-38. Implemented = có source; Planned/NOT RUN = chưa kiểm; Verified/PASS chỉ khi có evidence đúng cấu hình. Không dùng test relay/12V cũ làm PASS servo hoặc host/mock làm HIL.
+Từ repo root, sau khi cài dependency:
 
-## Bộ kiểm thử hiện có
+```powershell
+.venv\Scripts\python.exe -m pytest backend/tests -q
+.venv\Scripts\python.exe -m pytest tests/test_filming.py -q
+python firmware/central-controller/tools/run_host_tests.py
+python firmware/central-controller/tools/run_host_tests.py --admin-control
+python firmware/central-controller/tools/run_host_tests.py --filming
+python firmware/locker-node/tools/run_protocol_smoke.py
+```
 
-- backend/tests: Phase 1 và simulator; `python -m pytest -q` tại root sau cài backend/requirements.txt. Kiểm atomic best-fit, auth/ownership, mã opaque từ kiosk/TTL/one-use, lifecycle/evidence/restart. Chưa kiểm API PIN 6 số v2.1 vì API chưa có.
-- firmware/locker-node/test và firmware/common: host/test helpers cho các chương trình thử nghiệm; giữ nguyên source cùng hướng dẫn TEST8A/B/C. Chưa nghiệm thu firmware servo/kiosk v2.1.
-- coreiot/test5_telemetry.py: smoke MQTT dữ liệu giả thủ công; không nằm trong pytest.ini, không tự chứng minh Dashboard hoặc thiết bị thật.
+Host C++ cần g++ C++17 và ArduinoJson đã được PlatformIO tải sau build Central.
 
-Kết quả có ngày giữ tại [Phase 1](../docs/BACKEND_PHASE1.md), [simulator](../backend/demo/README.md), [Git sync review lịch sử](../docs/GIT_SYNC_REVIEW_2026-11-23.md); không cập nhật kết quả cũ thành kết quả lần này.
+Trong `mobile/`:
 
-## Kiểm thử tiếp theo
+```powershell
+npm ci
+npm run lint
+npm run typecheck
+npm test
+```
 
-Phase 0 pinout/protocol/schema; phase 1–3 ST7789/keypad/servo/MC-38 và API PIN mới; phase 4–8 radio/Serial/Gateway/reconcile; phase 9 gửi/nhận hai ngăn, best-fit, PIN owner/scope/TTL/collision/concurrency/rate limit, lỗi/offline/reboot và CoreIoT dữ liệu thật. [Roadmap](../docs/ROADMAP.md).
+Backend dùng DB tạm và fake transport; host C++ không giao tiếp board. Các kết quả này không chứng minh servo/cảm biến/CoreIoT thật. [Kết quả được lưu](../docs/VALIDATION.md).
 
-Evidence gồm wiring/revision, cấu hình nguồn, phép đo tải/góc/polarity/debounce, log correlation đã che secrets, ảnh/video. MC-38 chỉ đo cửa, không chứng minh chốt gài hoặc kiện hàng hiện diện. Pinout chỉ tại [PINOUT](../hardware/PINOUT.md).
+## Phần cứng và cloud
+
+Theo [test plan](../docs/TEST_PLAN.md), [Central](../firmware/central-controller/HARDWARE_TEST.md), [Gateway](../gateway/README.md) và [Dashboard](../coreiot/HANDOVER_DASHBOARD.md). `coreiot/test5_telemetry.py` là smoke MQTT thủ công, không nằm trong pytest mặc định.

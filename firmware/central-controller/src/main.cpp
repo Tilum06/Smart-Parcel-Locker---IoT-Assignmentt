@@ -35,6 +35,13 @@ void loop() {
         controller->key(key,now);
     }
     controller->tick(now);
+    static uint32_t diagnostic_at=0;
+    if(now-diagnostic_at>=5000) {
+        diagnostic_at=now;const auto s=espnow_stats();
+        controller->diagnostic("RADIO_TX="+std::to_string(s.queued)+"/"+std::to_string(s.delivered)+"/"+
+            std::to_string(s.undelivered)+" RX="+std::to_string(s.received)+"/"+
+            std::to_string(s.accepted)+"/"+std::to_string(s.decoded),true);
+    }
     if(controller->take_display_test()) display_test();
     for(const auto& m:controller->take_radio()) if(!espnow_send(m)) controller->transport_failed(m);
     for(const auto& m:controller->take_serial()) serial_send(m);

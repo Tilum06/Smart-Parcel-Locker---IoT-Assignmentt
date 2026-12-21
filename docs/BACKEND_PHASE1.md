@@ -1,10 +1,12 @@
+> Tài liệu lịch sử Phase 1. Trạng thái hiện tại xem [Backend](../backend/README.md) và [đặc tả](PROJECT_SPEC.md).
+
 # Backend Phase 1 — Database + FastAPI
 
 Tài liệu triển khai hiện hành, 23/11/2026. Backend/Gateway thuộc **một ứng dụng PC**.
 Chỉ có **2 ESP32-S3**: Central (node 1), Locker Node (node 2), với **L01=S, L02=M**.
 Servo 5V; cảm biến cửa OPEN/CLOSED. Không triển khai firmware, Web App, CoreIOT.
 Các mô tả 3 ESP32, 4 locker hoặc size L trong baseline cũ không áp dụng cho Phase 1.
-File lịch sử `PROJECT_SPEC_Smart_Parcel_Locker_v1.2.md` giữ nguyên.
+Đặc tả cũ v1.2 đã được lưu ngoài bản bàn giao.
 
 ## Cài đặt trên Windows (PowerShell, tại repository root)
 

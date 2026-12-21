@@ -1,3 +1,5 @@
+> Tham chiếu kế hoạch/contract ban đầu; phần mô tả PIN hoặc trạng thái triển khai cũ được thay bởi [đặc tả hiện tại](PROJECT_SPEC.md). Kết quả thực tế xem [VALIDATION](VALIDATION.md).
+
 # Test plan — MVP v2.1
 
 Kế hoạch kiểm thử, **chưa có PASS v2.1** từ lần cập nhật tài liệu. Implemented = có source; Planned/NOT RUN = chưa kiểm; Verified/PASS chỉ dùng khi có log/ảnh/video/phép đo với đúng cấu hình. Test relay/khóa 12V cũ không chứng minh servo; simulator/host test không phải HIL.

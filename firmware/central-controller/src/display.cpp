@@ -4,6 +4,8 @@
 
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h>
+#include <Fonts/FreeSans9pt7b.h>
+#include <Fonts/FreeSansBold9pt7b.h>
 #include <Arduino.h>
 #include <SPI.h>
 
@@ -15,6 +17,9 @@
 #ifndef CENTRAL_TFT_INVERT
 #define CENTRAL_TFT_INVERT 1
 #endif
+#ifndef CENTRAL_TFT_SPI_HZ
+#define CENTRAL_TFT_SPI_HZ 8000000UL
+#endif
 
 static_assert(CENTRAL_TFT_ROTATION >= 0 && CENTRAL_TFT_ROTATION <= 3,
               "ST7789 rotation must be 0, 1, 2 or 3");
@@ -23,8 +28,18 @@ static_assert(CENTRAL_TFT_INVERT == 0 || CENTRAL_TFT_INVERT == 1,
 
 namespace {
 SPIClass display_spi(FSPI);
-Adafruit_ST7789 tft(&display_spi, central::pins::kTftCs,
-                   central::pins::kTftDc, central::pins::kTftRst);
+class LockerDisplay : public Adafruit_ST7789 {
+ public:
+    using Adafruit_ST7789::Adafruit_ST7789;
+ protected:
+    // commonInit() calls virtual begin(0). Apply the conservative clock to
+    // initialization commands as well as later rendering, not just pixel data.
+    void begin(uint32_t freq = 0) override {
+        Adafruit_ST77xx::begin(freq ? freq : CENTRAL_TFT_SPI_HZ);
+    }
+};
+LockerDisplay tft(&display_spi, central::pins::kTftCs,
+                  central::pins::kTftDc, central::pins::kTftRst);
 bool spi_ready = false;
 
 void centered_text(const char* text, int16_t y, uint8_t size, uint16_t color) {
@@ -39,6 +54,16 @@ void centered_text(const char* text, int16_t y, uint8_t size, uint16_t color) {
 }  // namespace
 
 void display_init() {
+    // A watchdog reset restarts the MCU but does not power-cycle the LCD.
+    // Give the panel an explicit reset with CS inactive before SPI traffic.
+    if (central::pins::kTftCs >= 0) {
+        pinMode(central::pins::kTftCs, OUTPUT);
+        digitalWrite(central::pins::kTftCs, HIGH);
+    }
+    pinMode(central::pins::kTftRst, OUTPUT);
+    digitalWrite(central::pins::kTftRst, HIGH); delay(20);
+    digitalWrite(central::pins::kTftRst, LOW); delay(20);
+    digitalWrite(central::pins::kTftRst, HIGH); delay(150);
     // Start before tft.init(): the library's subsequent begin() retains these
     // GPIOs on Arduino-ESP32 3.3.12 rather than selecting variant defaults.
     spi_ready = display_spi.begin(central::pins::kTftSck,
@@ -54,6 +79,7 @@ void display_init() {
     tft.setRotation(CENTRAL_TFT_ROTATION);
     tft.invertDisplay(CENTRAL_TFT_INVERT != 0);
     tft.setTextWrap(false);
+    tft.setSPISpeed(CENTRAL_TFT_SPI_HZ);
 
 }
 
@@ -87,11 +113,34 @@ void test_card() {
     }
     centered_text("DISPLAY TEST OK", 210, 2, ST77XX_GREEN);
 }
-void line_text(const std::string& value,int16_t y,bool title=false) {
-    tft.fillRect(2,y,236,20,ST77XX_BLACK);
-    std::string text=value.substr(0,38);
-    const uint8_t size=(title || text.size()<=18)?2:1;
-    centered_text(text.c_str(),y+2,size,ST77XX_WHITE);
+// UI rendering only; SPI setup and the hardware test card stay unchanged.
+void line_text(const std::string& value,int16_t y,uint16_t color=ST77XX_WHITE,bool bold=false) {
+    tft.fillRect(12,y,216,20,ST77XX_BLACK);
+    const std::string text=value.substr(0,36);
+    // Proportional 9pt fonts bridge the gap between the built-in 8px and 16px sizes.
+    tft.setFont(bold?&FreeSansBold9pt7b:&FreeSans9pt7b);
+    tft.setTextSize(1);
+    int16_t x1,y1; uint16_t width,height;
+    tft.getTextBounds(text.c_str(),0,0,&x1,&y1,&width,&height);
+    if (width<=216 && height<=20) {
+        centered_text(text.c_str(),y+(20-height)/2-y1,1,color);
+    } else {
+        // Keep unusually long messages within the margins.
+        tft.setFont(nullptr);
+        centered_text(text.c_str(),y+5,1,color);
+    }
+    tft.setFont(nullptr);
+}
+void input_text(const std::string& value,int16_t y) {
+    tft.fillRect(12,y,216,42,ST77XX_BLACK);
+    // 18 size-2 characters fit inside the 12px margins; Room Code allows 20.
+    centered_text(value.substr(0,18).c_str(),y+2,2,ST77XX_WHITE);
+    if (value.size()>18) centered_text(value.substr(18,18).c_str(),y+23,2,ST77XX_WHITE);
+}
+uint16_t accent(central::ViewTone tone) {
+    if (tone==central::ViewTone::Success) return ST77XX_GREEN;
+    if (tone==central::ViewTone::Error) return ST77XX_RED;
+    return ST77XX_CYAN;
 }
 }
 bool display_ready() { return spi_ready; }
@@ -113,25 +162,31 @@ void display_tick(uint32_t now) {
 }
 void display_render(const central::View& view) {
     if (!spi_ready || color_test || card_visible) return;
-    if (!view_valid) {
-        tft.fillScreen(ST77XX_BLACK);
-        tft.drawRect(0,0,240,240,ST77XX_WHITE);
+    const bool layout_changed=!view_valid || view.input_line!=previous.input_line;
+    if (layout_changed) tft.fillScreen(ST77XX_BLACK);
+    const uint16_t color=accent(view.tone);
+    if (layout_changed || view.title!=previous.title || view.tone!=previous.tone) {
+        line_text(view.title,7,color,true);
+        tft.drawFastHLine(12,42,216,color);
     }
-    if (!view_valid || view.title!=previous.title) line_text(view.title,2,true);
-    if (!view_valid || view.gateway!=previous.gateway || view.node!=previous.node) {
-        tft.fillRect(2,24,236,14,ST77XX_BLACK);
-        tft.setTextSize(1);tft.setCursor(8,27);
-        tft.setTextColor(view.gateway?ST77XX_GREEN:ST77XX_RED);
-        tft.print(view.gateway?"BACKEND: ON":"BACKEND: OFF");
-        tft.setCursor(134,27);tft.setTextColor(view.node?ST77XX_GREEN:ST77XX_RED);
-        tft.print(view.node?"NODE: ON":"NODE: OFF");
+    if (layout_changed || view.gateway!=previous.gateway || view.node!=previous.node) {
+        tft.fillRect(12,28,216,12,ST77XX_BLACK);
+        tft.setTextSize(1); tft.setTextColor(ST77XX_WHITE);
+        tft.fillCircle(15,33,2,view.gateway?ST77XX_GREEN:ST77XX_RED);
+        tft.setCursor(23,30); tft.print("BACKEND");
+        tft.fillCircle(161,33,2,view.node?ST77XX_GREEN:ST77XX_RED);
+        tft.setCursor(169,30); tft.print("NODE");
     }
-    for(size_t i=0;i<view.lines.size();++i)
-        if(!view_valid || view.lines[i]!=previous.lines[i]) line_text(view.lines[i],42+22*i);
-    if(!view_valid || view.footer!=previous.footer) {
-        tft.fillRect(2,214,236,20,ST77XX_BLACK);tft.setTextSize(1);
-        tft.setTextColor(ST77XX_CYAN);tft.setCursor(6,220);
-        tft.print(view.footer.substr(0,38).c_str());
+    for (size_t i=0;i<view.lines.size();++i) {
+        if (view.input_line>=0 && i==static_cast<size_t>(view.input_line+1)) continue;
+        if (layout_changed || view.lines[i]!=previous.lines[i]) {
+            const int16_t y=50+21*i;
+            if (static_cast<int>(i)==view.input_line) input_text(view.lines[i],y);
+            else line_text(view.lines[i],y);
+        }
     }
-    previous=view;view_valid=true;
+    if (layout_changed || view.footer!=previous.footer) {
+        line_text(view.footer,211,ST77XX_CYAN);
+    }
+    previous=view; view_valid=true;
 }

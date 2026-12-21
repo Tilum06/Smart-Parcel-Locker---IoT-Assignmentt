@@ -18,13 +18,23 @@ Ví dụ là template; boot_id phải thay bằng chuỗi tối đa 16 ký tự 
 
 Central phát HELLO gồm firmware 2.1.0-central và reconcile_required=true. Gateway gửi HELLO_ACK ready=true với boot_id của Central hiện tại; mọi message PC→Central dùng boot fence này và sequence tăng trong cùng boot. HELLO_ACK chỉ thiết lập transport, không cấp quyền mở. Gateway phải trả HEARTBEAT ít nhất mỗi giây; sau 5 giây không có frame hợp lệ, link offline. Sau timeout cần HELLO_ACK mới. ROM/bootloader có thể in text ngoài ứng dụng; Gateway bỏ mọi dòng không phải envelope hợp lệ. Ứng dụng không in debug raw, PII hoặc mã nhận vào log riêng.
 
-Central→Gateway: REQUEST với operation DEPOSIT (room_code, recipient_phone, parcel_size), PICKUP_VERIFY (pickup_code string 6 số), DEPOSIT_CONFIRM/PICKUP_CONFIRM. PIN giữ 0 đầu, không xác thực/đếm TTL tại Central; Backend kiểm owner/parcel/expiry/kiosk scope, giới hạn thử và tiêu thụ atomic. PIN/SĐT chỉ có trong request cần thiết, không echo vào DIAGNOSTIC/UI log. UI luôn mask PIN.
+Central→Gateway: REQUEST với operation DEPOSIT (room_code, recipient_phone, parcel_size), PICKUP_VERIFY (room_code và pickup_code string 6 số; kiện đã chọn trước trên Resident App), DEPOSIT_CONFIRM/PICKUP_CONFIRM. PIN giữ 0 đầu, không xác thực/đếm TTL tại Central; Backend kiểm owner/parcel/expiry/kiosk scope, giới hạn thử và tiêu thụ atomic. PIN/SĐT chỉ có trong request cần thiết, không echo vào DIAGNOSTIC/UI log. UI luôn mask PIN.
 
-Gateway→Central RESPONSE phải match request_id đang chờ. ALLOCATED/AUTHORIZED kèm transaction_id và locker_id hợp lệ mới tạo context UI; chưa tự phát UNLOCK. REJECTED với INVALID_CODE/EXPIRED_CODE được hiển thị; các lỗi khác hiển thị generic. COMPLETED chỉ được hiển thị khi đúng confirmation request/transaction/locker, đã có chu kỳ cửa và servo result hợp lệ. Central không thay đổi DB/business availability.
+Gateway→Central RESPONSE phải match request_id đang chờ. ALLOCATED/AUTHORIZED kèm transaction_id và locker_id hợp lệ mới tạo context UI; chưa tự phát UNLOCK. REJECTED với INVALID_CODE/EXPIRED_CODE được hiển thị; các lỗi khác hiển thị generic. COMPLETED chỉ được hiển thị khi khớp request/transaction/locker của phiên được Backend cấp. Gateway xác minh tiến trình thực tế trước khi gửi COMPLETED; UI không suy hoàn tất từ ACK, timer hay nhấn phím. Central không thay đổi DB/business availability.
 
 Gateway→Central COMMAND: payload action UNLOCK/LOCK/GET_STATUS và node_boot_id đúng boot Node vừa quan sát. UNLOCK/LOCK còn cần khớp transaction/locker của phiên UI đã được Backend chấp thuận. LOCK cần confirmation, OPEN→CLOSED và CLOSED còn mới. command ID ánh xạ vào request_id; Gateway phải map DeviceAdapter.command_id tới field này.
 
 Không có API PIN/confirmation kiosk thật trong Backend Phase 1 hiện tại: cần adapter/API ở công việc riêng. Không chỉ đổi endpoint cũ hoặc coi mock là backend production.
+
+## Kiosk events
+
+- Home A=Deposit, B=Pickup. Deposit nhập Room Code → phone → A=S/B=M/C=L → # confirm. Room tối đa 20 số; phone 8–15 số. `*` xóa, về bước trước nếu ô trống. Input idle 60 giây xóa dữ liệu và về Home.
+- Pickup nhập Room Code → TOTP 6 số → # gửi `PICKUP_VERIFY`. Central không đếm TTL hay xác thực TOTP, không chọn kiện/ngăn. Backend resolve đúng kiện cư dân chọn trước trên App.
+- Pickup `RESPONSE AUTHORIZED` cần payload `app_selected:true` xác nhận Backend đã ràng buộc TOTP với kiện chọn trên App, cùng transaction_id và locker_id L01/L02. Thiếu xác nhận này thì giữ Error/recovery, không tự chọn kiện. Adapter chưa hỗ trợ trả `REJECTED` code `PICKUP_SELECTION_UNSUPPORTED` hoặc `NOT_SUPPORTED`; phản hồi `PARCELS` cũng bị báo chưa hỗ trợ. Deposit vẫn dùng `ALLOCATED`.
+- Sau cấp ngăn, Gateway gửi `STATUS` với payload status: `UNLOCKING`, `UNLOCK_APPLIED`, `DOOR_OPEN`, `DOOR_CLOSED`, `LOCKING`, `COMPLETED`; hoặc `ERROR`. Event phải khớp transaction/locker và request_id của allocation/authorization hoặc confirmation đang chờ; giữ boot fence và sequence tăng. `RESPONSE COMPLETED` cũng được chấp nhận cho request/transaction/locker đang chờ.
+- # tại màn hình ngăn chỉ gửi `DEPOSIT_CONFIRM`/`PICKUP_CONFIRM`; Backend quyết định kết quả. Chỉ `COMPLETED` đưa UI tới Success. Kiosk không yêu cầu radio local online, không sinh command servo mới.
+- Request timeout 12 giây, tiến trình ngăn 120 giây không có cập nhật. Timeout/mất kết nối sau request có thể có tác động thì giữ Error/recovery, không gửi lại hoặc tự giải phóng ngăn. Phản hồi trễ vẫn phải tương quan; Backend terminal COMPLETED có thể kết thúc recovery. Heartbeat Gateway vẫn bắt buộc.
+- Adapter cần triển khai các event/xác nhận trên; chưa kiểm chứng tích hợp Gateway/Backend thật.
 
 ## ESP-NOW wire candidate
 
@@ -60,3 +70,14 @@ Central poll GET_STATUS read-only luân phiên L01/L02, 1,5 giây giữa poll, t
 ## Cách provision
 
 Copy include/central.local.example.h thành include/central.local.h. Điền channel, peer STA MAC và PMK/LMK được trao đổi ngoài repo; đặt enabled và contract_approved chỉ sau thống nhất. Không đưa keys vào build_flags/log/Git. Chưa có MAC/channel/keys Node từ người dùng trong lần triển khai này; radio vẫn tắt. Không dùng MAC USB Central làm MAC peer Node.
+
+# Dashboard maintenance extension
+
+Gateway COMMAND có `payload.control_mode="ADMIN"`, action UNLOCK/LOCK và
+transaction_id rỗng được Central chuyển xuống Node khi màn hình Home, không có
+giao dịch kiosk, Node online/đúng boot và không có lệnh thay đổi trạng thái đang chờ.
+Backend PC phải kiểm ADMIN, ngăn trống/online/cửa CLOSED và lưu intent trước I/O.
+Central bỏ control_mode khi chuyển tiếp; Node dùng opcode UNLOCK/LOCK hiện có và
+phải trả đúng request/locker/boot với transaction_id rỗng. Không tự phát lệnh từ UI
+kiosk hoặc tự retry. Kết quả quản trị không thay đổi phiên parcel tại Central.
+Xem [cấu hình và giới hạn](../../coreiot/DASHBOARD_RPC.md).
